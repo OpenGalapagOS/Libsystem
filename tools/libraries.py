@@ -66,6 +66,15 @@ def cmake_list(path, name):
     return re.sub(r"#[^\n]*", "", body).split()
 
 
+def layout_version(records, folders):
+    """One number for how types are laid out. The compiler names a type without a name by where it is
+    in the source, so the folders of this computer are taken out: the same dyld has the same number
+    wherever it is built."""
+    for folder in folders:
+        records = [record.replace(f"{folder}/", "") for record in records]
+    return hashlib.sha256("\n".join(sorted(records)).encode()).hexdigest()[:8]
+
+
 class Libraries:
     def __init__(self, builder, pins, host):
         self.b = builder
@@ -688,7 +697,7 @@ class Libraries:
         # The records are most of the log and say nothing when they were read.
         if kept:
             log.unlink()
-        version = hashlib.sha256("\n".join(sorted(kept)).encode()).hexdigest()[:8]
+        version = layout_version(kept, (self.b.src, self.sdk, self.here))
         (made / "PrebuiltLoader_version.h").write_text(
             f"#define PREBUILTLOADER_VERSION 0x{version}\n")
 
