@@ -1,43 +1,57 @@
-# DSG's user space: the lowest layer
+# Libsystem
 
-This folder builds, on Linux and from published sources alone, what every program for macOS on x86_64
-stands on: the dynamic linker `dyld`, `libSystem` with its members, the C++ library, `libobjc`, and a
-first program that writes one line. The versions are those of macOS 26.5, whose kernel
-`dsx/kernel/xnu/` builds. No Mac, no Xcode and no SDK takes part.
+**The base of GalapagOS: `dyld`, `libSystem`, `libobjc` and `libc++`, built from published sources.**
 
-Status: the files are not started anywhere yet. That waits for the kernel to run programs.
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+**English** · [한국어](docs/locales/README_ko.md)
+
+> Libsystem is part of GalapagOS, an independent implementation. It is not affiliated with, endorsed
+> by or sponsored by Apple Inc. See [Trademarks](#trademarks).
+
+## What it is
+
+This repository builds, on Linux and from published sources alone, what every program for macOS
+stands on: the dynamic linker, the C library and the other members of `libSystem`, the Objective-C
+runtime, the C++ library, and a first program that writes one line. No Mac, no Xcode and no SDK takes
+part.
+
+Apple's sources are not in this repository. They are fetched at the versions that
+[GalapagOS](https://github.com/OpenGalapagOS/GalapagOS) pins, and the few changes to them are in
+`patches/`. What Apple does not publish is written here, in `include/` and `lib/`.
+
+## Status
+
+The build is for x86_64. No record of it finishing has been found yet, neither here nor in
+[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from,
+and none of the files has been started. That waits for the kernel to run programs.
 
 ## Building
 
+```sh
+uv run --no-project python build.py check
+bash scripts/test.sh                        # the tests, without a network
 ```
-uv run --no-project python subsystems/dsg/userland/build.py check
-```
 
-It needs an x86_64 Linux with what `dsx/kernel/xnu/build.sh` needs (clang, lld and LLVM 20, tcsh,
-bison, flex, m4, unifdef, perl, gawk) and `rpcgen`. The first lines of `build.py` say what each stage
-does and where the files go. A library that fails does not stop the others: `out/summary.txt` names
-every file that did not compile and every name that is missing. The workflow
-`.github/workflows/test-dsg-userland.yml` runs it by hand on GitHub.
+It needs an x86_64 Linux with [uv](https://docs.astral.sh/uv/), git, clang, lld and LLVM 20, a C
+compiler for Linux, bison, flex, m4, unifdef, perl, awk, patch and rpcgen. The first lines of
+`build.py` say what each stage does and where the files go. A library that fails does not stop the
+others: `out/summary.txt` names every file that did not compile and every name that is missing.
 
-## What is in this folder
-
-- `revision`: every source, with its commit. What the kernel's folder already pins (XNU, libdispatch,
-  libpthread, the interface generator mig) is taken from `dsx/kernel/xnu/revision`.
-- `tools/headers.py`: makes the headers programs are compiled against, as the projects' own install
-  scripts do.
-- `tools/libraries.py`: the files and the settings of each library. The lists of files are read from
-  each project's own Xcode project (`tools/pbxproj.py`), so a new version brings its own.
-- `tools/macho.py`: makes dyld's kind of file of a linked program, which lld cannot.
-- `tools/check.py`: checks the finished files without starting them.
-- `tools/licences.py`: writes the licences of every source, and the notices its files carry, into
-  `out/licences`. They go wherever the files go.
-- `include/`, `lib/`: this repository's own headers and small libraries, for what Apple does not
-  publish.
-- `undefined.txt`: names a library is linked with although nothing defines them.
-- `hello/`: the first program.
-
-Changes to Apple's files are in [`patches/`](../../../patches/README.md), which also says what may not
-be used of Apple's published sources.
+| Path | What it is |
+|---|---|
+| `build.py` | fetches, builds and checks |
+| `revision` | the commit of GalapagOS whose pins are used |
+| `patches/` | the changes to Apple's sources, one folder for each source |
+| `include/`, `lib/` | our own headers and small libraries, for what Apple does not publish |
+| `tools/host.py` | makes mig and the availability headers, which Apple's build takes from its computer |
+| `tools/headers.py` | makes the headers programs are compiled against, as the projects' own scripts do |
+| `tools/libraries.py` | the files and the settings of each library. The files are read from each project's own Xcode project, so a new version brings its own |
+| `tools/macho.py` | makes dyld's kind of file of a linked program, which lld cannot |
+| `tools/check.py` | checks the finished files without starting them |
+| `tools/licences.py` | writes the licences of every source into `out/licences`. They go wherever the files go |
+| `undefined.txt` | the names a library is linked with although nothing defines them |
+| `hello/` | the first program |
 
 ## Which source each library is from
 
@@ -51,20 +65,40 @@ be used of Apple's published sources.
 | `libobjc` | objc4 |
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
+| `libcorecrypto` | `lib/random.c` and `lib/digest_missing.c` |
 | `libxpc`, `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
-| `libcorecrypto` | `lib/crypto_missing.c`: every call ends the program and names the function, because a random number or a digest must not be made up. The layer of `dsx/kernel/xnu/` over a free library takes its place |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the
 reason.
 
 ## What differs from macOS
 
-- `arc4random(3)` and what uses it (`mkstemp(3)`, for example) ends the program until there is a
-  cryptography library.
-- What the environment may change in dyld (`DYLD_INSERT_LIBRARIES` and the rest) is decided on macOS by
-  a kernel extension that is not published. `lib/dyld_policy.c` decides it from the kernel's code
-  signing state: a program that changed its user, or that its signature restricts, gets nothing. That
-  this is what macOS does in every case is a guess.
-- `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` answers that its server is
-  not there.
-- Host names are looked up in `/etc/hosts` alone.
+- **Digests:** there is no SHA-1 or SHA-2 yet. Every call ends the program and names the function,
+  because a digest must not be made up. On Intel only dyld asks for one, for a code signature.
+  libmalloc asks for one at the start of every program on ARM, so a build for ARM needs them first.
+- **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
+  process.
+- **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` and XPC answer
+  that their server is not there. The real ones come with GalapagOS's launchd.
+- **Host names** are looked up in `/etc/hosts` alone.
+- **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
+  published decides what it may change. `lib/dyld_policy.c` decides it from the kernel's code signing
+  state: a program that changed its user, or that its signature restricts, gets nothing. That this is
+  what macOS does in every case is a guess.
+
+## Contributing
+
+Work happens on the `develop` branch, and `main` gets it through a pull request. Open a pull request
+against `develop`, with one logical change per commit and a test for every behaviour change.
+
+## License
+
+[Apache-2.0](LICENSE) for what is written here. Each patch has the licence of the file it changes,
+which is the Apple Public Source License 2.0 for all of today's. The fetched sources keep their own.
+libclosure's files name none, so what is made from it (`libsystem_blocks`) is not to be handed on
+until that is settled.
+
+## Trademarks
+
+Apple and macOS are trademarks of Apple Inc., registered in the U.S. and other countries. They are
+used here only to say what Libsystem is compatible with.
