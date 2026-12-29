@@ -2,9 +2,9 @@
 #pragma once
 /*
  * The names user space calls of Apple's cryptography library, and nothing else of it: Apple
- * publishes that library for reading only. lib/crypto_missing.c answers for now. The kernel's
- * folder gets a layer with these names over a free library, and this folder and its answers go when
- * it is there.
+ * publishes that library for reading only. lib/random.c gives the random numbers, and
+ * lib/digest_missing.c says of the digests that they are missing. The names were read off the calls
+ * in Libc, libmalloc and dyld, and not off that library's own headers.
  */
 #include <stddef.h>
 #include <stdint.h>

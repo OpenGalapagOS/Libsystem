@@ -613,11 +613,11 @@ class Libraries:
         self.member("system_m", objects, version=self.pins["openlibm_version"])
 
     def services(self):
-        """The members Apple does not publish: this folder's own, which say that the service is not
-        there (lib/)."""
+        """The members Apple does not publish: this repository's own (lib/). Those of a service say
+        that it is not there."""
         flags = ["-Os", "-std=gnu17", "-fblocks", "-fno-common", *PRIVATE]
         for name, sources in {
-            "corecrypto": "crypto_missing.c",
+            "corecrypto": "random.c digest_missing.c",
             "xpc": "xpc.c",
             "system_trace": "trace.c",
             "system_sanitizers": "sanitizers.c",
@@ -712,7 +712,7 @@ class Libraries:
         dyld = self.b.compile("dyld", self.dyld_units("dyld-mighty"), self.dyld_flags(
             "-DBUILDING_DYLD=1", "-DDYLD_VERSION=" + self.pins["dyld_version"]))
         dyld += self.b.compile("dyld_own", [
-            self.own("dyld_policy.c", "-std=gnu17"), self.own("crypto_missing.c", "-std=gnu17"),
+            self.own("dyld_policy.c", "-std=gnu17"), self.own("digest_missing.c", "-std=gnu17"),
             self.own("dyld_allocator.cpp", *self.CXX20)],
             self.dyld_flags("-DBUILDING_DYLD=1", "-fno-builtin"))
         library = self.b.compile(
