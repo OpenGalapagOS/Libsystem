@@ -19,9 +19,10 @@ Apple의 소스는 이 레포에 없습니다. [GalapagOS](https://github.com/Op
 
 ## 상태
 
-x86_64용으로 짓습니다. 끝까지 지어진 기록은 아직 찾지 못했습니다. 이 코드가 온
-[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)에서도 마찬가지입니다. 지은 파일을
-실행해 본 적도 없습니다. 커널이 프로그램을 돌릴 수 있어야 합니다.
+x86_64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어지고, 없는 기호가 없으며, `tools/check.py` 의
+검사를 통과합니다(2026-12-30, Ubuntu 24.04, LLVM 20.1.2). 지은 파일을 실행해 본 적은 없습니다. 이 코드가 온
+[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)의 커널이 프로그램을 돌릴 수 있어야
+합니다.
 
 ## 짓는 법
 
