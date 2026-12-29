@@ -22,9 +22,11 @@ Apple's sources are not in this repository. They are fetched at the versions tha
 
 ## Status
 
-The build is for x86_64. No record of it finishing has been found yet, neither here nor in
-[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from,
-and none of the files has been started. That waits for the kernel to run programs.
+The build is for x86_64 and finishes: every library is made, no name is missing, and what
+`tools/check.py` looks at is as it should be (2026-12-30, Ubuntu 24.04, LLVM 20.1.2). None of the files
+has been started. That waits for the kernel of
+[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from, to
+run programs.
 
 ## Building
 
