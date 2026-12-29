@@ -1,26 +1,25 @@
 # Patches
 
-Changes to the libraries this repository's subsystems are built from. Each folder is one library,
-with the patches and a `README.md` that names the upstream revision and holds the text with which
-the change can be offered upstream. The sources themselves are not here: a script fetches them at a
-pinned revision and applies the patches.
+Changes to the sources this repository builds from. Each folder has the name of its source in
+GalapagOS's `systems/versions.toml`, with the patches and a `README.md` that names the upstream
+revision and holds the text with which the change can be offered upstream. The sources themselves are
+not here: `build.py fetch` gets them at the pinned revision, and applies the patches.
 
-| Folder | Library | Used by |
-|---|---|---|
-| `dyld/` | Apple's dyld | `subsystems/dsg/userland/` |
-| `Libinfo/` | Apple's Libinfo | `subsystems/dsg/userland/` |
-| `objc4/` | Apple's Objective-C runtime | `subsystems/dsg/userland/` |
-| `xnu-libsyscall/` | `libsyscall` of Apple's XNU, which is the library `libsystem_kernel` | `subsystems/dsg/userland/` |
+| Folder | Source |
+|---|---|
+| `dyld/` | Apple's dyld |
+| `Libinfo/` | Apple's Libinfo |
+| `objc4/` | Apple's Objective-C runtime |
+| `xnu/` | `libsyscall` of Apple's XNU, which is the library `libsystem_kernel` |
 
-The patches to XNU's kernel are not here but in `dsx/kernel/xnu/patches/`: a guest's kernel is a part
-of the core.
+The patches to XNU's kernel are in DSX, in `dsx/kernel/xnu/patches/`, which builds the kernel.
 
 A patch to a file under the Apple Public Source License 2.0 is under that licence, as the file is,
 and says so in its first lines. This repository's own files are under the Apache License 2.0.
 
 ## What was read in Apple's published sources
 
-Two things have to be known by whoever changes DSG's user space.
+Two things have to be known by whoever changes this repository.
 
 **The headers of corecrypto must not be used.** XNU's repository has 89 files of Apple's library
 corecrypto: 42 in `EXTERNAL_HEADERS/corecrypto`, 44 in `osfmk/corecrypto` and 3 in
@@ -29,14 +28,13 @@ corecrypto: 42 in `EXTERNAL_HEADERS/corecrypto`, 44 in `osfmk/corecrypto` and 3 
 and works, and no handing on. In 40 of
 them the Apple Public Source License stands beside it, and 49 have only the internal one. So neither
 their code nor their headers are built with here, and nothing that was built with them is handed out.
-`subsystems/dsg/userland/build.py` takes every folder of that name out of the tree, and stops if a
-file that is left carries that licence.
+GalapagOS's `sources.py prepare` leaves out every file that carries that licence.
 
 **Some interfaces were worked out and not published.** Apple's sources call a few of Apple's
 libraries that were never published: libxpc, the log service, the sandbox, AMFI and corecrypto. The
-headers in `subsystems/dsg/userland/include/` were written for this repository from how the published
-sources call them. Where a call's meaning is known only by what macOS does, the file says so. Nothing
-in them was copied from an SDK, a KDK, Xcode or another project. The project
+headers in `include/` were written from how the published sources call them, first for DSX, from which
+they were taken over. Where a call's meaning is known only by what macOS does, the file says so.
+Nothing in them was copied from an SDK, a KDK, Xcode or another project. The project
 [minidarwin](https://github.com/microlift/minidarwin) solves some of the same problems, and part of
 what it knows was worked out from the files macOS ships. It was read to learn which settings and
 which files a library needs. None of its headers and none of its code for user space is used.

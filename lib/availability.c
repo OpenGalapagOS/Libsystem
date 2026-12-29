@@ -11,7 +11,7 @@ bool _availability_version_check(uint32_t count, dyld_build_version_t versions[]
 {
 	for (uint32_t index = 0; index < count; index++) {
 		if (versions[index].platform == PLATFORM_MACOS) {
-			return versions[index].version <= DSX_MACOS_VERSION;
+			return versions[index].version <= LIBSYSTEM_MACOS_VERSION;
 		}
 	}
 	return false;

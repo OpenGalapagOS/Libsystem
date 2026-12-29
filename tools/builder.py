@@ -63,7 +63,7 @@ class Builder:
         command = [self.ccache] if self.ccache else []
         command += [self.tool("clang++" if plus else "clang"), *self.target()]
         # Paths of this computer do not get into what is built.
-        command += [f"-ffile-prefix-map={self.src}=", f"-ffile-prefix-map={self.here}=dsg"]
+        command += [f"-ffile-prefix-map={self.src}=", f"-ffile-prefix-map={self.here}=libsystem"]
         # Without the lines of the source in what the compiler says: logs are handed out.
         command += ["-w", "-fno-caret-diagnostics"]
         if plus:

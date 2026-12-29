@@ -25,7 +25,7 @@ typedef struct os_log_pack_s {
 /* The log's formats may name how a value is shown, "%{errno}d". printf's do not. */
 __attribute__((unused, format(printf, 3, 4)))
 static char *
-_dsx_log_compose(char *text, size_t size, const char *format, ...)
+_own_log_compose(char *text, size_t size, const char *format, ...)
 {
 	char plain[256];
 	size_t length = 0;
@@ -52,4 +52,4 @@ _dsx_log_compose(char *text, size_t size, const char *format, ...)
 }
 
 #define os_log_send_and_compose(flags, format_out, text, size, log, type, format, ...) \
-	({ *(format_out) = (format); _dsx_log_compose((text), (size), (format), ##__VA_ARGS__); })
+	({ *(format_out) = (format); _own_log_compose((text), (size), (format), ##__VA_ARGS__); })

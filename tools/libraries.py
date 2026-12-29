@@ -67,13 +67,13 @@ def cmake_list(path, name):
 
 
 class Libraries:
-    def __init__(self, builder, pins, kernel):
+    def __init__(self, builder, pins, host):
         self.b = builder
         self.here = builder.here
         self.src = builder.src
         self.sdk = builder.sdk
         self.pins = pins
-        self.kernel = kernel
+        self.host = host
         self.members = {}
         self.made = builder.obj / "made"
         self.made.mkdir(parents=True, exist_ok=True)
@@ -226,7 +226,7 @@ class Libraries:
                 stem = pathlib.PurePath(name).stem
                 user = messages / f"{stem}User.c"
                 if self.generate(library, name, lambda: mig(
-                        self.kernel, self.sdk,
+                        self.host, self.sdk,
                         ["-DKOBJECT_SERVER", f"-I{self.src / 'xnu/osfmk'}", "-user", user,
                          "-header", messages / f"{stem}.h", "-server", "/dev/null", folder / name],
                         self.b.llvm)):
@@ -558,7 +558,7 @@ class Libraries:
                             "firehose/firehose_reply": "Server"}.items():
             stem = pathlib.PurePath(name).name
             if self.generate("dispatch", f"{stem}.defs", lambda: mig(
-                    self.kernel, self.sdk,
+                    self.host, self.sdk,
                     [f"-I{root}", f"-I{root / 'src'}",
                      "-user", messages / f"{stem}User.c", "-server", messages / f"{stem}Server.c",
                      "-header", messages / f"{stem}.h", "-sheader", messages / f"{stem}Server.h",
@@ -702,7 +702,7 @@ class Libraries:
         abort = Unit(self.src / "llvm/libcxx/src/verbose_abort.cpp", self.CXX20)
         release = [int(part) for part in f"{self.b.macos}.0.0".split(".")[:3]]
         number = release[0] << 16 | release[1] << 8 | release[2]
-        available = self.own("availability.c", "-std=gnu17", f"-DDSX_MACOS_VERSION={number:#x}")
+        available = self.own("availability.c", "-std=gnu17", f"-DLIBSYSTEM_MACOS_VERSION={number:#x}")
         objects = self.b.compile("system_dyld", [*self.dyld_units("libdyld.dylib"), abort, available],
                                  self.dyld_flags("-DBUILDING_LIBDYLD=1"))
         self.member("dyld", objects, self.mach_o, self.crash, "-Wl,-dead_strip",

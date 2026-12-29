@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Builds the lowest layer of DSG's user space from published sources, on Linux without a Mac:
+"""Builds the base of GalapagOS from published sources, on Linux without a Mac:
 
-    build.py fetch      the sources at the pinned revisions, with this repository's patches
-    build.py headers    also the kernel folder's tools and the headers everything is compiled with
+    build.py fetch      the sources GalapagOS pins, with this repository's patches
+    build.py headers    also the build's own tools and the headers everything is compiled with
     build.py build      also dyld, libSystem and its members, libc++, libobjc and the first program
     build.py check      also what is checked of the files (tools/check.py)
 
-It needs an x86_64 Linux with what dsx/kernel/xnu/build.sh needs, and rpcgen. The files are in
-<work>/root, the licences that go wherever they go in <work>/out/licences, and what failed in
-<work>/out/summary.txt. A library that fails does not stop the
-others.
+It needs an x86_64 Linux with the programs in NEEDED below and clang, lld and LLVM 20. The files are
+in <work>/root, the licences that go wherever they go in <work>/out/licences, and what failed in
+<work>/out/summary.txt. A library that fails does not stop the others.
 
-DSX_DSG_WORK    the folder for everything that is fetched and built, by default
-                .scratch/dsg-userland/work
-DSX_DSG_JOBS    compilers at once, by default one for each processor
+LIBSYSTEM_WORK        the folder for everything that is fetched and built, by default .scratch/work
+LIBSYSTEM_JOBS        compilers at once, by default one for each processor
+LIBSYSTEM_LLVM        the folder of clang and LLVM's programs, by default clang-20's
+LIBSYSTEM_GALAPAGOS   a checkout of GalapagOS to take the sources of, by default the commit in
+                      `revision`, which is fetched
 """
 
 import hashlib
@@ -26,107 +27,48 @@ import sys
 import traceback
 
 HERE = pathlib.Path(__file__).resolve().parent
-REPOSITORY = HERE.parent.parent.parent
 sys.path.insert(0, str(HERE / "tools"))
 
 from builder import Builder  # noqa: E402
 from check import Check  # noqa: E402
 from headers import Headers  # noqa: E402
+import host  # noqa: E402
 import licences  # noqa: E402
 from libraries import Libraries  # noqa: E402
+import pins  # noqa: E402
 
-KERNEL = REPOSITORY / "dsx/kernel/xnu"
 STAGES = ("fetch", "headers", "build", "check")
-# What is not fetched whole: most of these projects is not needed, and some is large.
-FOLDERS = {"Libm": "Source"}
-# Which source a folder of patches/ is for.
-PATCHED = {"dyld": "dyld", "Libinfo": "Libinfo", "objc4": "objc4", "xnu-libsyscall": "xnu"}
+NEEDED = "cc awk bison flex m4 patch perl rpcgen unifdef".split()
+LLVM = "clang clang++ ld64.lld llvm-ar llvm-nm".split()
 
 
-def pins(path):
-    result = {}
-    for line in path.read_text().splitlines():
-        if line and not line.startswith("#"):
-            name, value = line.split("=", 1)
-            result[name] = value
-    return result
-
-
-def git(folder, *arguments):
-    return subprocess.run(
-        ["git", "-C", str(folder), *map(str, arguments)], check=True, text=True,
-        stdout=subprocess.PIPE).stdout.strip()
-
-
-def fetch(name, url, revision, folders, into):
-    """One commit of a repository, and nothing else in its folder."""
-    if not (into / ".git").exists():
-        into.mkdir(parents=True, exist_ok=True)
-        git(into, "init", "-q")
-        git(into, "remote", "add", "origin", url)
-        git(into, "config", "core.autocrlf", "false")
-        if folders:
-            git(into, "config", "remote.origin.promisor", "true")
-            git(into, "config", "remote.origin.partialclonefilter", "blob:none")
-            git(into, "sparse-checkout", "set", "--cone", *folders.split())
-    done = subprocess.run(["git", "-C", str(into), "rev-parse", "-q", "--verify", "HEAD"],
-                          text=True, stdout=subprocess.PIPE)
-    if done.stdout.strip() != revision:
-        few = ["--filter=blob:none"] if folders else []
-        git(into, "fetch", "-q", "--depth", "1", *few, "origin", revision)
-        git(into, "checkout", "-q", "-f", "--detach", revision)
-    # Patches are applied to what was published.
-    git(into, "reset", "-q", "--hard")
-    git(into, "clean", "-fdxq")
-    print(name, revision, flush=True)
-
-
-def kernel_tree(kernel, src):
-    """The kernel's sources without the hosted changes, and without any folder called corecrypto,
-    which is the name dsx/kernel/xnu/build.sh knows them by too."""
-    target = src / "xnu"
-    shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True)
-    archive = subprocess.Popen(
-        ["git", "-C", str(kernel / "src"), "archive", "HEAD"], stdout=subprocess.PIPE)
-    subprocess.run(
-        ["tar", "-x", "-C", str(target), "--exclude=corecrypto"], stdin=archive.stdout, check=True)
-    if archive.wait():
-        raise RuntimeError("git archive failed")
-    # The folder's name is a habit of Apple's. What counts is the licence.
-    left = [str(path.relative_to(target)) for path in target.rglob("*")
-            if path.is_file() and not path.is_symlink()
-            and b"Internal Use License" in path.read_bytes()]
-    if left:
-        raise RuntimeError(f"files under corecrypto's licence were not left out: {left}")
-
-
-def fetch_all(work, kernel, ours, theirs):
-    src = work / "src"
-    patches = sorted(
-        path for name in PATCHED for path in (REPOSITORY / "patches" / name).glob("*.patch"))
-    state = hashlib.sha256(b"".join(path.read_bytes() for path in (
-        HERE / "revision", KERNEL / "revision", *patches))).hexdigest()
+def fetch(work, galapagos):
+    """GalapagOS's own script gets the sources, leaves out what may not be handed on, and applies
+    the patches. It runs again only when a pin, a patch or the list of sources changed."""
+    patches = sorted((HERE / "patches").glob("*/*.patch"))
+    state = hashlib.sha256("\n".join(pins.SOURCES).encode())
+    for path in (galapagos / "systems/versions.toml", galapagos / "scripts/sources.py", *patches):
+        state.update(path.read_bytes())
     mark = work / "fetched"
-    if mark.exists() and mark.read_text() == state:
+    if mark.exists() and mark.read_text() == state.hexdigest():
         return
     mark.unlink(missing_ok=True)
-    subprocess.run(["bash", str(KERNEL / "build.sh"), "fetch"], check=True,
-                   env={**os.environ, "DSX_XNU_WORK": str(kernel)})
-    kernel_tree(kernel, src)
-    for name in ("libdispatch", "libpthread"):
-        fetch(name, theirs[f"{name}_url"], theirs[f"{name}_revision"], "", src / name)
-    for key in ours:
-        if key.endswith("_url"):
-            name = key[:-len("_url")]
-            fetch(name, ours[key], ours[f"{name}_revision"],
-                  ours.get(f"{name}_folders", FOLDERS.get(name, "")), src / name)
-    for patch in patches:
-        folder = src / PATCHED[patch.parent.name]
-        print("applying", patch.relative_to(REPOSITORY), flush=True)
-        # Outside of a repository of its own, git would take the paths for this repository's.
-        subprocess.run(["patch", "-p1", "--fuzz=0", "-s", "-i", str(patch)], cwd=folder, check=True)
-    mark.write_text(state)
+    shutil.rmtree(work / "src", ignore_errors=True)
+    script = [sys.executable, str(galapagos / "scripts/sources.py")]
+    subprocess.run([*script, "fetch", *pins.SOURCES], check=True)
+    subprocess.run([*script, "prepare", *pins.SOURCES, "--into", str(work / "src"),
+                    "--patches", str(HERE / "patches")], check=True)
+    mark.write_text(state.hexdigest())
+
+
+def llvm_folder():
+    if folder := os.environ.get("LIBSYSTEM_LLVM"):
+        return pathlib.Path(folder)
+    if not shutil.which("clang-20"):
+        return None
+    return pathlib.Path(subprocess.run(
+        ["clang-20", "-print-prog-name=clang"], check=True, text=True,
+        stdout=subprocess.PIPE).stdout.strip()).parent
 
 
 def finish(builder, wrong):
@@ -148,44 +90,39 @@ def main():
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         print("this is built on Linux on x86_64", file=sys.stderr)
         return 2
-    work = pathlib.Path(
-        os.environ.get("DSX_DSG_WORK") or REPOSITORY / ".scratch/dsg-userland/work").resolve()
+    work = pathlib.Path(os.environ.get("LIBSYSTEM_WORK") or HERE / ".scratch/work").resolve()
     work.mkdir(parents=True, exist_ok=True)
-    jobs = int(os.environ.get("DSX_DSG_JOBS") or os.cpu_count())
-    kernel = work / "xnu"
-    ours, theirs = pins(HERE / "revision"), pins(KERNEL / "revision")
+    jobs = int(os.environ.get("LIBSYSTEM_JOBS") or os.cpu_count())
 
-    fetch_all(work, kernel, ours, theirs)
+    own = os.environ.get("LIBSYSTEM_GALAPAGOS")
+    galapagos = (pathlib.Path(own).resolve() if own else
+                 pins.checkout(HERE / "revision", work / "GalapagOS"))
+    pinned = pins.load(galapagos)
+    fetch(work, galapagos)
     if stage == "fetch":
         return 0
 
-    missing = [name for name in ("clang-20", "rpcgen", "unifdef", "perl", "patch")
-               if not shutil.which(name)]
+    llvm = llvm_folder()
+    missing = [name for name in NEEDED if not shutil.which(name)]
+    missing += [name for name in LLVM if not (llvm and (llvm / name).exists())]
     if missing:
         print("not found:", *missing, file=sys.stderr)
         return 2
-    llvm = pathlib.Path(subprocess.run(
-        ["clang-20", "-print-prog-name=clang"], check=True, text=True,
-        stdout=subprocess.PIPE).stdout.strip()).parent
-    # mig and the availability headers of this release. The kernel itself is not built, so what its
-    # compiler cannot tell it does not matter.
-    subprocess.run(["bash", str(KERNEL / "build.sh"), "headers"], check=True, env={
-        **os.environ, "DSX_XNU_WORK": str(kernel), "DSX_XNU_JOBS": str(jobs),
-        "DSX_XNU_TYPES_NOT_KEPT_APART": "1"})
     shutil.rmtree(work / "out", ignore_errors=True)
     shutil.rmtree(work / "obj", ignore_errors=True)
     (work / "obj").mkdir()
-    builder = Builder(HERE, work, theirs["macos_version"], llvm, jobs)
-    for step, what in Headers(HERE, work / "src", work / "sdk", kernel, llvm, jobs).make():
+    host.make(work / "src", work / "host", pinned)
+    builder = Builder(HERE, work, pinned["macos_version"], llvm, jobs)
+    for step, what in Headers(HERE, work / "src", work / "sdk", work / "host", llvm, jobs).make():
         builder.log("headers", f"### {step}\n{what}\n")
         builder.fail("headers", step, what)
     if stage == "headers":
         return finish(builder, None)
 
-    libraries = Libraries(builder, {**theirs, **ours}, kernel)
+    libraries = Libraries(builder, pinned, work / "host")
     libraries.make()
     # Whoever is given the files is given these.
-    for name in licences.write(work / "src", {**theirs, **ours}, builder.out / "licences"):
+    for name in licences.write(work / "src", pinned, builder.out / "licences"):
         builder.fail("licences", name, "error: neither the source nor a file of it names a licence")
     wrong = None
     if stage == "check":

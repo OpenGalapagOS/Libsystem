@@ -134,8 +134,8 @@ def probes(source, target):
     target.write_text("\n".join(lines) + "\n")
 
 
-def mig(kernel, sdk, arguments, llvm):
-    """Runs the kernel folder's mig, with this SDK in front of its preprocessor."""
+def mig(host, sdk, arguments, llvm):
+    """Runs the mig of tools/host.py, with this SDK in front of its preprocessor."""
     wrapper = sdk.parent / "migcc"
     if not wrapper.exists():
         wrapper.write_text(
@@ -143,20 +143,20 @@ def mig(kernel, sdk, arguments, llvm):
             f'exec "{llvm}/clang" -nostdinc -I"{sdk}/usr/include" "$@"\n')
         wrapper.chmod(0o755)
     done = subprocess.run(
-        [str(kernel / "bin/mig"), "-novouchers", "-arch", "i386", "-cc", str(wrapper),
+        [str(host / "bin/mig"), "-novouchers", "-arch", "i386", "-cc", str(wrapper),
          *map(str, arguments)],
-        env={**os.environ, "MIGCC": str(wrapper), "MIGCOM": str(kernel / "bin/migcom")},
+        env={**os.environ, "MIGCC": str(wrapper), "MIGCOM": str(host / "bin/migcom")},
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if done.returncode:
         raise RuntimeError(f"mig {arguments[-1]}: error: {done.stdout.strip()}")
 
 
 class Headers:
-    def __init__(self, here, src, sdk, kernel, llvm, jobs):
+    def __init__(self, here, src, sdk, host, llvm, jobs):
         self.here = here
         self.src = src
         self.sdk = sdk
-        self.kernel = kernel
+        self.host = host
         self.llvm = llvm
         self.jobs = jobs
         self.include = sdk / "usr/include"
@@ -205,16 +205,16 @@ class Headers:
     # The steps, in the order the later ones need
 
     def availability(self):
-        """The kernel's folder made these with Apple's own generator."""
-        made = self.kernel / "sdk/usr/include"
+        """tools/host.py made these with Apple's own generator."""
+        made = self.host / "sdk/usr/include"
         for name in words(AVAILABILITY):
             self.copy(made / f"{name}.h", self.include / f"{name}.h")
         self.copy(made / "TargetConditionals.h", self.include / "TargetConditionals.h")
         self.copy(made / "os/availability.h", self.include / "os/availability.h")
         self.copy(made / "VersionMap.h", self.include / "dyld/VersionMap.h")
         self.copy(made / "dyld_version_defines.h", self.include / "mach-o/dyld_version_defines.h")
-        generator = self.kernel / "sdk/usr/local/libexec/availability.pl"
-        template = self.kernel / "availability/templates/for_dyld_priv.inc"
+        generator = self.host / "sdk/usr/local/libexec/availability.pl"
+        template = self.src / "AvailabilityVersions/templates/for_dyld_priv.inc"
         target = self.include / "dyld/for_dyld_priv.inc"
         subprocess.run(
             [sys.executable, generator, "--preprocess", template, target],
@@ -264,7 +264,7 @@ class Headers:
             cwd=made, check=True, stdout=subprocess.DEVNULL)
         self.copy(made / "syscall.h", self.include / "sys/syscall.h")
         subprocess.run(
-            ["bash", bsd / "sys/make_symbol_aliasing.sh", self.kernel / "sdk",
+            ["bash", bsd / "sys/make_symbol_aliasing.sh", self.host / "sdk",
              self.include / "sys/_symbol_aliasing.h"], check=True)
         subprocess.run(
             ["bash", bsd / "sys/make_posix_availability.sh",
@@ -290,12 +290,12 @@ class Headers:
         """The headers mig makes of the kernel's message interfaces."""
         library = self.src / "xnu/libsyscall"
         osfmk = f"-I{self.src / 'xnu/osfmk'}"
-        mig(self.kernel, self.sdk,
+        mig(self.host, self.sdk,
             [osfmk, "-header", self.include / "servers/netname.h",
              library / "mach/servers/netname.defs"], self.llvm)
         for name in words(MIG):
             target = self.include / f"mach/{name}.h"
-            mig(self.kernel, self.sdk,
+            mig(self.host, self.sdk,
                 [osfmk, "-DLIBSYSCALL_INTERFACE", "-header", target, library / f"mach/{name}.defs"],
                 self.llvm)
             done = subprocess.run(
@@ -306,7 +306,7 @@ class Headers:
         internal = self.sdk / "internal/mach"
         internal.mkdir(parents=True, exist_ok=True)
         for name in words(MIG_INTERNAL):
-            mig(self.kernel, self.sdk,
+            mig(self.host, self.sdk,
                 [osfmk, "-header", internal / f"{name}_internal.h", library / f"mach/{name}.defs"],
                 self.llvm)
 
