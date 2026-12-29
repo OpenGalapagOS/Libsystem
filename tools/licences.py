@@ -17,6 +17,14 @@ CODE = (".c", ".h", ".s", ".S", ".cpp", ".mm", ".m", ".x", ".inc", ".hpp", ".mod
 BLOCK = re.compile(r"/\*.*?\*/|(?:^[ \t]*//[^\n]*\n)+", re.S | re.M)
 # A comment that only says whose the file is, and refers to the repository's text for the rest.
 APPLE = "@APPLE_LICENSE_HEADER_START@"
+# Where a licence was to be filled in and never was.
+EMPTY = "@APPLE_LLVM_LICENSE_HEADER@"
+# Sources known to name no licence, and what whoever is given the files is told instead.
+OPEN = {
+    "libclosure": "The files of this source say where a licence was to be filled in, and none was."
+                  " Until it is settled which licence they have, what is made from them"
+                  " (libsystem_blocks) is not to be handed on.\n",
+}
 
 
 def plain(comment):
@@ -27,8 +35,9 @@ def plain(comment):
 
 
 def notices(folder):
-    """The comments in the files under `folder` that give a licence, each once, with its files."""
-    found = {}
+    """The comments in the files under `folder` that give a licence, each once, with its files, and
+    whether a file is under Apple's own licence and refers to its text."""
+    found, apple = {}, False
     for path in sorted(folder.rglob("*")):
         inside = path.relative_to(folder)
         if ".git" in inside.parts or path.is_symlink() or not path.is_file() or path.suffix not in CODE:
@@ -36,17 +45,27 @@ def notices(folder):
         text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
         for comment in BLOCK.findall(text):
             low = comment.lower()
-            if "copyright" in low and ("permi" in low or "licen" in low) and APPLE not in comment:
+            if APPLE in comment:
+                apple = True
+            elif EMPTY in comment:
+                continue
+            elif "copyright" in low and ("permi" in low or "licen" in low):
                 found.setdefault(plain(comment), []).append(str(inside).replace("\\", "/"))
-    return found
+    return found, apple
 
 
-def text_of(name, folder):
-    """All of one source's licences, or nothing when it names none."""
+def text_of(name, folder, apsl=None):
+    """All of one source's licences, or nothing when it names none. `apsl` is the file with the text
+    of Apple's licence, for a source whose files refer to it and which does not have it."""
     parts = [path.read_text(encoding="utf-8", errors="replace").strip()
              for path in sorted(folder.iterdir())
              if path.is_file() and path.name.lower().startswith(TEXTS)]
-    for notice, files in notices(folder).items():
+    found, apple = notices(folder)
+    if apple and not any("apple public source license" in part.lower() for part in parts):
+        if apsl is None or not apsl.is_file():
+            return ""
+        parts.append(apsl.read_text(encoding="utf-8", errors="replace").strip())
+    for notice, files in found.items():
         more = f" and {len(files) - 3} more" if len(files) > 3 else ""
         parts.append(f"In {', '.join(files[:3])}{more}:\n\n{notice}")
     line = "\n\n" + "=" * 80 + "\n\n"
@@ -58,7 +77,7 @@ def write(src, pins, into):
     into.mkdir(parents=True, exist_ok=True)
     unnamed = []
     for folder in sorted(path for path in src.iterdir() if path.is_dir()):
-        text = text_of(folder.name, folder)
+        text = text_of(folder.name, folder, src / "xnu/APPLE_LICENSE") or OPEN.get(folder.name, "")
         if not text:
             unnamed.append(folder.name)
             continue
