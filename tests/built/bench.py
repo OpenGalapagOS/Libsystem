@@ -84,6 +84,8 @@ class Bench:
         self.next = FIRST
         self.missing = []
         self.test = self.load("/test.dylib", program)
+        # libobjc opens it by its name.
+        self.load("/usr/lib/libobjc-trampolines.dylib")
         # What stops, one for each name nobody has.
         self.stops = self.next
         self.fix()
@@ -243,11 +245,13 @@ def compiled(processor, source, folder, *flags):
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
         libraries = [root / "usr/lib/libc++.1.dylib"]
     if source.suffix == ".m":
-        flags = (*flags, "-fobjc-arc", "-fobjc-exceptions", "-Wno-everything")
+        flags = (*flags, "-fobjc-arc", "-fobjc-exceptions")
     subprocess.run([
         llvm, f"--target={processor}-apple-macos26.5", *own.flags, "-isysroot", sdk, "-O1", "-g0", "-w",
-        "-fno-builtin", "-fno-stack-protector", "-I", HERE, "-x", "c", HERE / "dyld.c", "-x", LANGUAGES[source.suffix], *flags, source,
-        "-x", "none",        "-fuse-ld=lld", "-nostdlib", "-dynamiclib", "-Wl,-w", "-Wl,-fixup_chains", "-Wl,-install_name,/test.dylib",
+        "-fno-builtin", "-fno-stack-protector", "-I", HERE, "-x", "c", HERE / "dyld.c",
+        "-x", LANGUAGES[source.suffix], *flags, source, "-x", "none",
+        "-fuse-ld=lld", "-nostdlib", "-dynamiclib", "-Wl,-w", "-Wl,-fixup_chains",
+        "-Wl,-install_name,/test.dylib",
         f"-Wl,-syslibroot,{root}", root / "usr/lib/libSystem.B.dylib", root / "usr/lib/libobjc.A.dylib",
         *libraries, "-o", target], check=True)
     return target

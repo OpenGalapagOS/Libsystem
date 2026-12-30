@@ -18,7 +18,7 @@ def command(kind, body):
     return struct.pack("<2I", kind, 8 + len(body)) + body
 
 
-def program(library=None, room=PAGE, processor=macho.X86_64):
+def program(library=None, room=PAGE, processor=macho.X86_64, again=None):
     """A program as lld writes it: two pages, of which the second holds the code, and a signature."""
     code = b"\xf4" * 16
     limit = PAGE * 2
@@ -32,6 +32,8 @@ def program(library=None, room=PAGE, processor=macho.X86_64):
     ]
     if library:
         commands.append(command(macho.LC_LOAD_DYLIB, struct.pack("<4I", 24, 0, 0, 0) + library))
+        if again:
+            commands.append(command(again, struct.pack("<4I", 24, 0, 0, 0) + library))
     written = b"".join(commands)
     header = macho.HEADER.pack(macho.MAGIC_64, processor, 3, macho.MH_EXECUTE, len(commands),
                                len(written), 0x85 | macho.MH_PIE, 0)
@@ -75,6 +77,15 @@ class Dylinker(unittest.TestCase):
         before, after = program(), macho.as_dylinker(program())
         self.assertEqual(len(before), len(after))
         self.assertEqual(before[PAGE:PAGE * 2], after[PAGE:PAGE * 2])
+
+    def test_a_library_that_is_passed_on_is_in_the_list_one_time(self):
+        name = b"/usr/lib/a.dylib\0"
+        made = macho.once(program(library=name, again=macho.LC_REEXPORT_DYLIB))
+        self.assertEqual(macho.File(made).named(*macho.DEPENDENCIES), ["/usr/lib/a.dylib"])
+        self.assertEqual(macho.File(made).named(macho.LC_REEXPORT_DYLIB), ["/usr/lib/a.dylib"])
+        self.assertTrue(macho.signed(made))
+        # Of one that is only needed nothing changes.
+        self.assertEqual(macho.once(program(library=name)), program(library=name))
 
     def test_the_signature_is_of_the_new_file(self):
         self.assertTrue(macho.signed(macho.as_dylinker(program())))

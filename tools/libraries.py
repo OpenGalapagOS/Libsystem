@@ -859,6 +859,13 @@ class Libraries:
         cxx = str(self.b.root / "usr/lib/libc++.1.dylib")
         self.final("objc", self.objc_objects, "/usr/lib/libobjc.A.dylib",
                    [tree, *self.objc_link, abi, cxx, system], self.pins["objc4_version"])
+        # Code that libobjc copies for each block that becomes a method. It looks for it one page of 16 KiB
+        # into the library, on both processors.
+        root = self.src / "objc4"
+        units = self.units("objc4/objc.xcodeproj", "objc-trampolines")
+        trampolines = self.b.compile("objc-trampolines", units, ["-Os", *includes(root, "runtime"), *PRIVATE])
+        self.final("objc-trampolines", trampolines, "/usr/lib/libobjc-trampolines.dylib",
+                   [tree, "-Wl,-segalign,0x4000", system], self.pins["objc4_version"])
         hello = self.b.compile("hello", [Unit(self.here / "hello/hello.c", [])], ["-Os"])
         self.b.link("hello", hello, self.b.root / "hello",
                     [tree, "-Wl,-undefined,error", system])

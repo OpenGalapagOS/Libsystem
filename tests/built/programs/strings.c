@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Strings, memory, sorting, numbers as text and the heap, of the C library that was built.
+#include <Block.h>
 #include <bench.h>
 #include <ctype.h>
 #include <errno.h>
@@ -221,6 +222,13 @@ static void others(void)
 	if (came == 0) leave(3);
 	SAME(came, 3);
 	SAME(kept, 5);
+
+	__block int sum = 0;
+	int more = 4;
+	void (^add)(int) = Block_copy(^(int value) { sum += value + more; });
+	add(1);
+	Block_release(add);
+	SAME(sum, 5);
 
 	regex_t pattern;
 	regmatch_t found[2];

@@ -14,7 +14,8 @@ import macho
 from libraries import NOT_MADE, SYSTEM, declared
 
 LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
-ABOVE = ["/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libobjc.A.dylib"]
+ABOVE = ["/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libobjc.A.dylib",
+         "/usr/lib/libobjc-trampolines.dylib"]
 PROCESSOR = {"x86_64": macho.X86_64, "arm64": macho.ARM64}
 # Only these run something of their own when they are loaded. libSystem's members are started by
 # libSystem, in its order. libobjc is started by libdispatch, and ends the program when it finds
@@ -153,6 +154,14 @@ class Check:
         if len(names) < 200:
             self.say("libsystem_m", f"only {len(names)} functions were found in the headers")
 
+    def trampolines(self):
+        """libobjc copies the library's code whole, and looks for the trampolines one page into it."""
+        file = self.files.get("/usr/lib/libobjc-trampolines.dylib")
+        if file is not None:
+            places = {symbol.name: symbol.address for symbol in file.symbols()}
+            if places.get("__objc_blockTrampolineImpl") != 0x4000:
+                self.say("libobjc-trampolines", f"has no trampolines one page into it: {places}")
+
     def dyld(self):
         path = self.root / "usr/lib/dyld"
         if not path.exists():
@@ -220,6 +229,7 @@ class Check:
         self.libsystem()
         self.openssl()
         self.math()
+        self.trampolines()
         self.dyld()
         self.hello()
         return self.wrong

@@ -5,6 +5,8 @@
 #include <mach-o/dyld.h>
 #include <mach-o/dyld_priv.h>
 #include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,8 +54,51 @@ const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_
 // The program ends with the process, and what its thread has goes with it.
 void _tlv_atexit(void (*function)(void *), void *of) {}
 void _tlv_exit(void) {}
-void *dlopen(const char *path, int mode) { return NULL; }
-void *dlsym(void *handle, const char *name) { return NULL; }
+static const struct segment_command_64 *segment(const struct mach_header_64 *header, const char *name)
+{
+	const struct load_command *command = (const void *)(header + 1);
+
+	for (unsigned at = 0; at < header->ncmds; at++, command = (const void *)((const char *)command + command->cmdsize)) {
+		if (command->cmd == LC_SEGMENT_64 && !strcmp(((const struct segment_command_64 *)command)->segname, name)) {
+			return (const void *)command;
+		}
+	}
+	return NULL;
+}
+void *dlopen(const char *path, int mode)
+{
+	for (int at = 0; at < 48 && path != NULL && bench_images[at].header != NULL; at++) {
+		if (!strcmp(path, bench_images[at].path)) {
+			return (void *)bench_images[at].header;
+		}
+	}
+	return NULL;
+}
+void *dlsym(void *handle, const char *name)
+{
+	const struct mach_header_64 *header = handle;
+	const struct load_command *command = (const void *)(header + 1);
+
+	if ((unsigned long)handle + 16 < 32) { // RTLD_DEFAULT and its kin
+		return NULL;
+	}
+	for (unsigned at = 0; at < header->ncmds; at++, command = (const void *)((const char *)command + command->cmdsize)) {
+		if (command->cmd == LC_SYMTAB) {
+			const struct symtab_command *table = (const void *)command;
+			// The table is in the segment __LINKEDIT, which is not where it is in the file.
+			const struct segment_command_64 *last = segment(header, SEG_LINKEDIT);
+			const char *file = (const char *)header + last->vmaddr - last->fileoff;
+			const struct nlist_64 *symbols = (const void *)(file + table->symoff);
+			for (unsigned one = 0; one < table->nsyms; one++) {
+				const char *has = file + table->stroff + symbols[one].n_un.n_strx;
+				if (symbols[one].n_type == (N_SECT | N_EXT) && has[0] == '_' && !strcmp(has + 1, name)) {
+					return (char *)header + symbols[one].n_value;
+				}
+			}
+		}
+	}
+	return NULL;
+}
 char *dlerror(void) { return "nothing is loaded here"; }
 int dladdr(const void *address, Dl_info *info) { return 0; }
 const struct mach_header *dyld_image_header_containing_address(const void *address)

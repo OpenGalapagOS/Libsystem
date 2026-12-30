@@ -138,8 +138,10 @@ static int message(int number, unsigned *m)
 			int copy, protection;
 		} *map = (void *)(m + 12);
 		long at = memory(map->at, map->size, map->mask, !(map->flags & 1));
-		mprotect((void *)at, map->size, map->protection);
-		m[8] = 0;
+		if (at != -1) {
+			mprotect((void *)at, map->size, map->protection);
+		}
+		m[8] = at == -1 ? 3 : 0;
 		memcpy(m + 9, &at, 8);
 		m[1] = 44;
 	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, and _synchronize
@@ -153,6 +155,20 @@ static int message(int number, unsigned *m)
 		// When the kernel next wants to know what can be taken back: never.
 		m[11] = 0xFFFFFFFF;
 		m[12] = 0x7FFFFFFF;
+		m[1] = 52;
+	} else if (number == 4813) { // mach_vm_remap: a copy is as good, since neither is written to
+		struct __attribute__((packed)) {
+			unsigned long at, size, mask;
+			int flags;
+			unsigned long from;
+		} *map = (void *)(m + 12);
+		long at = memory(map->at, map->size, map->mask, !(map->flags & 1));
+		memcpy((void *)at, (void *)map->from, map->size);
+		mprotect((void *)at, map->size, PROT_READ | PROT_EXEC);
+		m[8] = 0;
+		memcpy(m + 9, &at, 8);
+		m[11] = 5;
+		m[12] = 7;
 		m[1] = 52;
 	} else if (port) { // host_get_clock_service and semaphore_create, which answer with a port
 		m[1] = 40;
@@ -171,6 +187,7 @@ static int message(int number, unsigned *m)
 static long answer(ucontext_t *context, enum kind kind, int number, unsigned long *a, int *error)
 {
 	struct timespec now;
+	long got;
 
 	*error = 0;
 	if (getenv("BENCH_ASKS")) {
@@ -267,12 +284,20 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case UNIX << 16 | 73: // munmap
 		return munmap((void *)a[0], a[1]);
 	case MACH << 16 | 10: // mach_vm_allocate(task, address, size, flags)
-		*(unsigned long *)a[1] = memory(*(unsigned long *)a[1], a[2], 0, !(a[3] & 1));
+		got = memory(*(unsigned long *)a[1], a[2], 0, !(a[3] & 1));
+		if (got == -1) {
+			return 3; // no space
+		}
+		*(long *)a[1] = got;
 		return 0;
 	case MACH << 16 | 12: // mach_vm_deallocate(task, address, size)
 		return munmap((void *)a[1], a[2]) ? 1 : 0;
 	case MACH << 16 | 15: // mach_vm_map(task, address, size, mask, flags, protection)
-		*(unsigned long *)a[1] = memory(*(unsigned long *)a[1], a[2], a[3], !(a[4] & 1));
+		got = memory(*(unsigned long *)a[1], a[2], a[3], !(a[4] & 1));
+		if (got == -1) {
+			return 3;
+		}
+		*(long *)a[1] = got;
 		mprotect(*(void **)a[1], a[2], a[5]);
 		return 0;
 	case UNIX << 16 | 274: // sysctlbyname(name, its length, where to, its size, ...)

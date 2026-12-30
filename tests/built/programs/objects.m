@@ -27,7 +27,6 @@ struct place {
 @property(nonatomic) int age;
 @property(nonatomic, weak) id friend;
 @property(nonatomic, strong) id nest;
-@property(nonatomic, strong) id (^song)(int); // To copy one with a message takes the classes of Foundation.
 + (instancetype)birdOfAge:(int)age;
 - (struct place)place;
 @end
@@ -98,8 +97,8 @@ static void compiled(void)
 		(void)before;
 		finch.nest = [Bird birdOfAge:5];
 		int base = 7;
-		finch.song = ^id(int more) { return [Bird birdOfAge:base + more]; };
-		SAME([finch.song(1) age], 8);
+		// To keep a block in a variable of ARC takes the classes that CoreFoundation gives blocks.
+		SAME([^id(int more) { return [Bird birdOfAge:base + more]; }(1) age], 8);
 	}
 	SAME(gone, 4);
 }
