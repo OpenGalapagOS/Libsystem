@@ -19,9 +19,10 @@ Apple의 소스는 이 레포에 없습니다. [GalapagOS](https://github.com/Op
 
 ## 상태
 
-x86_64용으로 짓습니다. 끝까지 지어진 기록은 아직 찾지 못했습니다. 이 코드가 온
-[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)에서도 마찬가지입니다. 지은 파일을
-실행해 본 적도 없습니다. 커널이 프로그램을 돌릴 수 있어야 합니다.
+x86_64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어지고, 없는 기호가 없으며, `tools/check.py` 의
+검사를 통과합니다(2026-12-30, Ubuntu 24.04, LLVM 20.1.2). 지은 파일을 실행해 본 적은 없습니다. 이 코드가 온
+[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)의 커널이 프로그램을 돌릴 수 있어야
+합니다.
 
 ## 짓는 법
 
@@ -31,7 +32,8 @@ bash scripts/test.sh                        # 네트워크 없이 도는 시험�
 ```
 
 x86_64 Linux에 [uv](https://docs.astral.sh/uv/), git, clang과 lld와 LLVM 20, Linux용 C 컴파일러, bison,
-flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하는 일과 파일이 놓이는 자리는
+flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 ARM용 Linux C 컴파일러
+(`gcc-aarch64-linux-gnu`)와 `qemu-aarch64`(`qemu-user`)도 필요합니다. 단계마다 하는 일과 파일이 놓이는 자리는
 `build.py` 의 첫머리에 있습니다. 라이브러리 하나가 실패해도 나머지는 계속 짓고, 컴파일되지 않은 파일과
 없는 기호는 `out/summary.txt` 에 모두 적습니다.
 
@@ -47,9 +49,9 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하
 
 ## macOS와 다른 점
 
-- **해시:** SHA-1과 SHA-2가 아직 없습니다. 값을 지어내면 안 되므로, 부르면 함수 이름을 말하고 프로그램을
-  끝냅니다. Intel에서는 dyld가 코드 서명을 볼 때만 부릅니다. ARM에서는 libmalloc이 모든 프로그램의
-  시작에서 부르므로, ARM용을 지으려면 이것이 먼저 있어야 합니다.
+- **암호:** `libcorecrypto` 에는 libSystem과 dyld가 부르는 해시(SHA-1과 SHA-2)와 난수가 있습니다. 해시는
+  C로 쓴 OpenSSL의 코드이고, 프로세서의 해시 명령은 쓰지 않습니다. 대칭 암호와 `CommonCrypto` 는 아직
+  없습니다.
 - **난수:** `arc4random(3)` 이 매번 커널에 묻습니다. macOS는 프로세스 안에 생성기를 둡니다.
 - **서비스:** `syslog(3)` 와 `os_log(3)` 는 아무 데도 쓰지 않고, `notify(3)` 와 XPC는 서버가 없다고
   답합니다. 진짜는 GalapagOS의 launchd와 함께 옵니다.
@@ -65,7 +67,7 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하
 ## 라이선스
 
 여기서 쓴 것은 [Apache-2.0](../../LICENSE)입니다. 패치는 고치는 파일의 라이선스를 따르고, 지금 있는 것은
-모두 Apple Public Source License 2.0입니다. 받아 오는 소스는 저마다의 라이선스를 지킵니다.
+모두 [Apple Public Source License 2.0](../../patches/APPLE_LICENSE)입니다. 받아 오는 소스는 저마다의 라이선스를 지킵니다.
 libclosure의 파일에는 라이선스가 적혀 있지 않으므로, 그것으로 지은 `libsystem_blocks` 는 이 문제가 풀릴
 때까지 넘겨주지 않습니다.
 

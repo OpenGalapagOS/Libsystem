@@ -10,7 +10,7 @@ import tomllib
 # are for the build alone.
 SOURCES = """xnu dyld Libc libpthread libmalloc Libsystem objc4 libclosure libdispatch libplatform
     Libinfo Libnotify copyfile removefile libutil architecture Librpcsvc libresolv cctools Libm
-    CarbonHeaders llvm openlibm mig AvailabilityVersions""".split()
+    CarbonHeaders llvm openlibm openssl mig AvailabilityVersions""".split()
 
 
 def settings(path):

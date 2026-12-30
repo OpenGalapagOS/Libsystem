@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#pragma once
+#include <stddef.h>
+/* Clears memory that is not read again, for which a compiler would leave memset(3) out. */
+__attribute__((visibility("hidden"))) void OPENSSL_cleanse(void *memory, size_t size);

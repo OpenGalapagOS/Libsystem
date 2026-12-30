@@ -22,9 +22,11 @@ Apple's sources are not in this repository. They are fetched at the versions tha
 
 ## Status
 
-The build is for x86_64. No record of it finishing has been found yet, neither here nor in
-[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from,
-and none of the files has been started. That waits for the kernel to run programs.
+The build is for x86_64 and finishes: every library is made, no name is missing, and what
+`tools/check.py` looks at is as it should be (2026-12-30, Ubuntu 24.04, LLVM 20.1.2). None of the files
+has been started. That waits for the kernel of
+[DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from, to
+run programs.
 
 ## Building
 
@@ -34,7 +36,8 @@ bash scripts/test.sh                        # the tests, without a network
 ```
 
 It needs an x86_64 Linux with [uv](https://docs.astral.sh/uv/), git, clang, lld and LLVM 20, a C
-compiler for Linux, bison, flex, m4, unifdef, perl, awk, patch and rpcgen. The first lines of
+compiler for Linux, bison, flex, m4, unifdef, perl, awk, patch and rpcgen. `check` also needs a C
+compiler for Linux on ARM (`gcc-aarch64-linux-gnu`) and `qemu-aarch64` (`qemu-user`). The first lines of
 `build.py` say what each stage does and where the files go. A library that fails does not stop the
 others: `out/summary.txt` names every file that did not compile and every name that is missing.
 
@@ -65,7 +68,7 @@ others: `out/summary.txt` names every file that did not compile and every name t
 | `libobjc` | objc4 |
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
-| `libcorecrypto` | `lib/random.c` and `lib/digest_missing.c` |
+| `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
 | `libxpc`, `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the
@@ -73,9 +76,9 @@ reason.
 
 ## What differs from macOS
 
-- **Digests:** there is no SHA-1 or SHA-2 yet. Every call ends the program and names the function,
-  because a digest must not be made up. On Intel only dyld asks for one, for a code signature.
-  libmalloc asks for one at the start of every program on ARM, so a build for ARM needs them first.
+- **Cryptography:** `libcorecrypto` has the digests SHA-1 and SHA-2 and random numbers, which is what
+  libSystem and dyld call. The digests are OpenSSL's code in C, without the processor's own
+  instructions. The ciphers and `CommonCrypto` are not there yet.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` and XPC answer
@@ -94,7 +97,7 @@ against `develop`, with one logical change per commit and a test for every behav
 ## License
 
 [Apache-2.0](LICENSE) for what is written here. Each patch has the licence of the file it changes,
-which is the Apple Public Source License 2.0 for all of today's. The fetched sources keep their own.
+which is the [Apple Public Source License 2.0](patches/APPLE_LICENSE) for all of today's. The fetched sources keep their own.
 libclosure's files name none, so what is made from it (`libsystem_blocks`) is not to be handed on
 until that is settled.
 
