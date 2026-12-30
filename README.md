@@ -74,6 +74,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
 | `libxpc` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
+| `libsystem_coreservices` | `lib/`: the places of `sysdir(3)` |
 | `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the

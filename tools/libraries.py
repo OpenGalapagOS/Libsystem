@@ -31,7 +31,6 @@ COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
 NOT_MADE = {
     "cache": "not published",
     "commonCrypto": "stands on corecrypto, whose licence does not let it be built",
-    "system_coreservices": "not published",
     "system_dnssd": "mDNSResponder's client; its server is not here",
     "keymgr": "not published",
     "quarantine": "not published",
@@ -688,6 +687,7 @@ class Libraries:
         flags = ["-Os", "-std=gnu17", "-fblocks", "-fno-common", *PRIVATE]
         for name, sources in {
             "corecrypto": "random.c",
+            "system_coreservices": "coreservices.c",
             "system_trace": "trace.c",
             "system_sanitizers": "sanitizers.c",
             "system_sandbox": "sandbox.c",
