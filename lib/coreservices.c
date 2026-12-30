@@ -3,6 +3,7 @@
 // Programming Guide and of the headers of Foundation. Where these do not say whether a domain has one, it
 // is left out for the network and otherwise a guess.
 #include <NSSystemDirectories.h>
+#include <errno.h>
 #include <limits.h>
 #include <string.h>
 
@@ -82,4 +83,12 @@ NSSearchPathEnumerationState NSGetNextSearchPathEnumeration(NSSearchPathEnumerat
 }
 
 // libSystem calls it in the child of fork(2). Nothing here is kept in the process.
-void libcoreservices_fork_child(void) {}
+void _libcoreservices_fork_child(void) {}
+
+// A user's own folder under /var/folders, which on macOS a service makes. There is none here, and
+// confstr(3) then gives the folder in TMPDIR or /tmp for what is temporary.
+char *_dirhelper(int which, char *path, size_t size)
+{
+	errno = ENOENT;
+	return NULL;
+}
