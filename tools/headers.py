@@ -2,7 +2,7 @@
 """Makes the headers user space is compiled against, from Apple's published sources alone.
 
 Apple installs them from some twenty projects, each with its own script. This does what those
-scripts do, for macOS on x86_64, into one folder with an SDK's layout:
+scripts do, for macOS on one processor, into one folder with an SDK's layout:
 
     usr/include                 what the projects install, public and private
     usr/local/include           this folder's own headers for what Apple does not publish
@@ -32,7 +32,7 @@ KERNEL_ONLY = (
     + [f"-UXNU_PLATFORM_{name}" for name in ("iPhoneOS", "AppleTVOS", "WatchOS", "BridgeOS")]
 )
 
-BSD = "sys net netinet netinet6 miscfs nfs uuid dev bsm security vm libkern crypto skywalk machine i386"
+BSD = "sys net netinet netinet6 miscfs nfs uuid dev bsm security vm libkern crypto skywalk machine"
 KERN = """exc_guard exc_resource kern_cdata kcdata arithmetic_128 block_hint cambria_layout cs_blobs
     debug panic_call ecc llc_error lock_stat monotonic remote_time restartable stackshot_kpi
     telemetry trustcache turnstile socd_client kcdata_private"""
@@ -134,7 +134,7 @@ def probes(source, target):
     target.write_text("\n".join(lines) + "\n")
 
 
-def mig(host, sdk, arguments, llvm):
+def mig(host, sdk, arguments, llvm, architecture):
     """Runs the mig of tools/host.py, with this SDK in front of its preprocessor."""
     wrapper = sdk.parent / "migcc"
     if not wrapper.exists():
@@ -146,7 +146,7 @@ def mig(host, sdk, arguments, llvm):
     unasked = host / "unasked"
     unasked.mkdir(exist_ok=True)
     done = subprocess.run(
-        [str(host / "bin/mig"), "-novouchers", "-arch", "i386", "-cc", str(wrapper),
+        [str(host / "bin/mig"), "-novouchers", "-arch", architecture, "-cc", str(wrapper),
          *map(str, arguments)],
         env={**os.environ, "MIGCC": str(wrapper), "MIGCOM": str(host / "bin/migcom")},
         cwd=unasked, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -155,11 +155,12 @@ def mig(host, sdk, arguments, llvm):
 
 
 class Headers:
-    def __init__(self, here, src, sdk, host, llvm, jobs):
+    def __init__(self, here, src, sdk, host, processor, llvm, jobs):
         self.here = here
         self.src = src
         self.sdk = sdk
         self.host = host
+        self.processor = processor
         self.llvm = llvm
         self.jobs = jobs
         self.include = sdk / "usr/include"
@@ -233,17 +234,17 @@ class Headers:
         for name in "stdatomic stdarg stdbool stddef".split():
             (self.include / f"{name}.h").unlink(missing_ok=True)
         self.availability()
-        for name in words(BSD):
+        for name in [*words(BSD), self.processor.family]:
             self.tree(f"xnu/bsd/{name}", name)
         for path in (self.include / "skywalk").rglob("*.h"):
             if path.parent.name != "skywalk":
                 self.copy(path, self.include / "skywalk" / path.name)
-        self.tree("xnu/bsd/i386", "machine")
+        self.tree(f"xnu/bsd/{self.processor.family}", "machine")
         self.flat("xnu/bsd/pthread",
                   ["bsdthread_private.h", "priority_private.h", "workqueue_syscalls.h"], "pthread")
-        for name in "mach mach_debug device i386 machine voucher bank".split():
+        for name in f"mach mach_debug device {self.processor.family} machine voucher bank".split():
             self.tree(f"xnu/osfmk/{name}", name)
-        for name in ("i386", "x86_64"):
+        for name in (self.processor.family, self.processor.own):
             source = self.src / f"xnu/osfmk/{name}/asm.h"
             if source.exists():
                 self.copy(source, self.include / f"mach/{name}/asm.h")
@@ -295,12 +296,12 @@ class Headers:
         osfmk = f"-I{self.src / 'xnu/osfmk'}"
         mig(self.host, self.sdk,
             [osfmk, "-header", self.include / "servers/netname.h",
-             library / "mach/servers/netname.defs"], self.llvm)
+             library / "mach/servers/netname.defs"], self.llvm, self.processor.narrow)
         for name in words(MIG):
             target = self.include / f"mach/{name}.h"
             mig(self.host, self.sdk,
                 [osfmk, "-DLIBSYSCALL_INTERFACE", "-header", target, library / f"mach/{name}.defs"],
-                self.llvm)
+                self.llvm, self.processor.narrow)
             done = subprocess.run(
                 ["awk", "-f", library / "xcodescripts/filter_mig.awk",
                  library / "mach/add_attributes_to_mig.txt", target],
@@ -311,12 +312,12 @@ class Headers:
         for name in words(MIG_INTERNAL):
             mig(self.host, self.sdk,
                 [osfmk, "-header", internal / f"{name}_internal.h", library / f"mach/{name}.defs"],
-                self.llvm)
+                self.llvm, self.processor.narrow)
 
     def libc(self):
         source = self.src / "Libc"
         environment = {
-            **os.environ, "SRCROOT": str(source), "ARCHS": "x86_64",
+            **os.environ, "SRCROOT": str(source), "ARCHS": self.processor.name,
             "VARIANT_PLATFORM_NAME": "macosx", "DERIVED_FILES_DIR": str(self.derived / "libc"),
         }
         script = source / "xcodescripts/generate_features.pl"
@@ -352,12 +353,22 @@ class Headers:
         self.unifdef(files, [*flags, "-U_USE_EXTENDED_LOCALES_"])
         for path in files:
             self.copy(path, self.include / path.relative_to(stage))
-        self.copy(self.derived / "libc/x86_64/libc-features.h", self.include / "libc-features.h")
+        self.copy(self.derived / f"libc/{self.processor.name}/libc-features.h", self.include / "libc-features.h")
 
     def math(self):
+        """Libm's headers for Intel. Those for ARM are of the first iPhones, and give the questions about a
+        number other names than macOS does on any processor."""
+        arm = self.processor.name == "arm64"
+        self.copy(self.src / "Libm/Source/Intel/math.h", self.include / "math.h")
+        if arm:
+            # This one reads the sign out of the 80 bits that only Intel has.
+            self.replace("math.h", "union{ long double __ld; struct{ unsigned int __m[2]; short __sexp; }__p; }"
+                         "__u; __u.__ld = __x; return (int) (((unsigned short) __u.__p.__sexp) >> 15);",
+                         "return __builtin_signbitl(__x);")
+        self.copy(self.here / "tools/sdk/arm64/fenv.h" if arm else self.src / "Libm/Source/Intel/fenv.h",
+                  self.include / "fenv.h")
         for name in ("math.h", "fenv.h"):
-            for target in (name, f"architecture/i386/{name}"):
-                self.copy(self.src / f"Libm/Source/Intel/{name}", self.include / target)
+            self.copy(self.include / name, self.include / f"architecture/{self.processor.family}" / name)
         self.flat("Libm/Source", ["nan.h", "complex.h"])
 
     def libraries(self):
@@ -447,7 +458,7 @@ class Headers:
         # Apple's sources name the kernel's headers <System/...> too.
         system = local / "System"
         system.mkdir(exist_ok=True)
-        for name in ("sys", "mach", "machine", "i386", "os"):
+        for name in ("sys", "mach", "machine", self.processor.family, "os"):
             link = system / name
             if not link.is_symlink():
                 link.symlink_to(f"../../../include/{name}")

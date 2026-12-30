@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Reads Mach-O files for x86_64, and makes the dynamic linker's file of a linked program.
+"""Reads Mach-O files for x86_64 and arm64, and makes the dynamic linker's file of a linked program.
 
 Apple's linker writes a file of dyld's kind (MH_DYLINKER), and lld does not. The two differ in the
 file's type and in how the start is said: the kernel starts dyld from a thread's registers, and a
@@ -11,7 +11,7 @@ import hashlib
 import struct
 
 MAGIC_64 = 0xFEEDFACF
-X86_64 = 0x01000007
+X86_64, ARM64 = 0x01000007, 0x0100000C
 MH_EXECUTE, MH_DYLIB, MH_DYLINKER = 2, 6, 7
 MH_PIE = 0x200000
 
@@ -27,8 +27,10 @@ S_MOD_INIT_FUNC_POINTERS, S_INIT_FUNC_OFFSETS = 0x9, 0x16
 HEADER = struct.Struct("<8I")
 SEGMENT = struct.Struct("<2I16s4Q4I")
 SECTION = struct.Struct("<16s16s2Q8I")
-# x86_THREAD_STATE64: 21 registers of 8 bytes, of which rip is the 17th.
-THREAD_FLAVOR, THREAD_REGISTERS, THREAD_RIP = 4, 21, 16
+# The registers a thread starts with: their kind, how many of 8 bytes there are, and which one says
+# where it starts. x86_THREAD_STATE64 has it in rip. ARM_THREAD_STATE64 has it in pc, after x0 to x28,
+# fp, lr and sp, and before cpsr and its padding.
+THREADS = {X86_64: (4, 21, 16), ARM64: (6, 34, 32)}
 
 SIGNATURE, CODE_DIRECTORY = 0xFADE0CC0, 0xFADE0C02
 
@@ -59,9 +61,10 @@ def text(raw):
 class File:
     def __init__(self, data):
         self.data = data
-        magic, processor, _, self.type, count, size, self.flags, _ = HEADER.unpack_from(data)
-        if magic != MAGIC_64 or processor != X86_64:
-            raise ValueError("not a Mach-O file for x86_64")
+        magic, self.processor, self.subtype, self.type, count, size, self.flags, _ = (
+            HEADER.unpack_from(data))
+        if magic != MAGIC_64 or self.processor not in THREADS:
+            raise ValueError("not a Mach-O file for x86_64 or arm64")
         self.commands = []
         self.segments = []
         self.sections = []
@@ -104,7 +107,7 @@ class File:
         raw = self.one(LC_UNIXTHREAD)
         if raw is None:
             return None
-        return struct.unpack_from("<Q", raw, 16 + 8 * THREAD_RIP)[0]
+        return struct.unpack_from("<Q", raw, 16 + 8 * THREADS[self.processor][2])[0]
 
 
 def signature(data):
@@ -158,10 +161,10 @@ def as_dylinker(data):
             raw = struct.pack("<I", LC_ID_DYLINKER) + raw[4:]
         elif command == LC_MAIN:
             entry = start.address + struct.unpack_from("<Q", raw, 8)[0]
-            registers = [0] * THREAD_REGISTERS
-            registers[THREAD_RIP] = entry
-            state = struct.pack(f"<2I{THREAD_REGISTERS}Q", THREAD_FLAVOR, THREAD_REGISTERS * 2,
-                                *registers)
+            flavor, many, where = THREADS[program.processor]
+            registers = [0] * many
+            registers[where] = entry
+            state = struct.pack(f"<2I{many}Q", flavor, many * 2, *registers)
             raw = struct.pack("<2I", LC_UNIXTHREAD, 8 + len(state)) + state
         commands.append(raw)
     if entry is None:

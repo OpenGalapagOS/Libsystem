@@ -43,3 +43,20 @@ Text for upstream:
 > `__TEXT,__init_offsets`. A release build has no static initializers and so no such section, and
 > LLVM's linker cannot give an address to the bounds of its own section when that is empty. Reading
 > the section from the header works with every linker and gives a count of zero when it is missing.
+
+## 0003-use-the-wide-isa-on-a-macos-without-signed-pointers.patch
+
+An object's first word holds its class and some counters. For arm64 without signed pointers the runtime
+takes the layout of the iPhone, which has room for an address of 36 bits. Apple builds macOS on ARM with
+signed pointers (arm64e), so its macOS never takes that layout, and the simulator has an exception of its
+own. The base built here is arm64 without signed pointers, so that it also runs on ARM processors that are not
+Apple's, and its addresses are macOS's, of 47 bits. It takes the wide layout, as the simulator
+does.
+
+Text for upstream:
+
+> **Use the wide isa for macOS on arm64 without pointer authentication**
+>
+> `isa.h` chooses the 33-bit `shiftcls` for every arm64 build without `ptrauth_calls` but the
+> simulator's. A macOS build for arm64 has the same address space as the simulator, and stops at the
+> static assertion about `OBJC_VM_MAX_ADDRESS` in `objc-runtime-new.mm`. It now takes the same layout.

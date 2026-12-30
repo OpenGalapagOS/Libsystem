@@ -40,6 +40,7 @@ long double __infl(void) { return __builtin_infl(); }
 float __nan(void) { return __builtin_nanf(""); }
 int __math_errhandling(void) { return MATH_ERREXCEPT; }
 
+#if __LDBL_MANT_DIG__ != 53 // Where it is a double, tools/libraries.py gives the double's another name.
 // openlibm has these two in files that its assembler for x86_64 replaces, or under another name.
 long double nexttowardl(long double x, long double y) { return nextafterl(x, y); }
 // rint() without its sign that the result is not exact.
@@ -52,6 +53,7 @@ long double nearbyintl(long double x)
 	fesetenv(&before);
 	return x;
 }
+#endif
 
 double drem(double x, double y) { return remainder(x, y); }
 double gamma(double x) { return lgamma(x); }

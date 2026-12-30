@@ -18,7 +18,7 @@ def command(kind, body):
     return struct.pack("<2I", kind, 8 + len(body)) + body
 
 
-def program(library=None, room=PAGE):
+def program(library=None, room=PAGE, processor=macho.X86_64):
     """A program as lld writes it: two pages, of which the second holds the code, and a signature."""
     code = b"\xf4" * 16
     limit = PAGE * 2
@@ -33,7 +33,7 @@ def program(library=None, room=PAGE):
     if library:
         commands.append(command(macho.LC_LOAD_DYLIB, struct.pack("<4I", 24, 0, 0, 0) + library))
     written = b"".join(commands)
-    header = macho.HEADER.pack(macho.MAGIC_64, macho.X86_64, 3, macho.MH_EXECUTE, len(commands),
+    header = macho.HEADER.pack(macho.MAGIC_64, processor, 3, macho.MH_EXECUTE, len(commands),
                                len(written), 0x85 | macho.MH_PIE, 0)
     data = bytearray((header + written).ljust(PAGE, b"\0") + code.ljust(PAGE, b"\0"))
     directory = struct.pack(">9I4B4I4Q", macho.CODE_DIRECTORY, 88 + 64, 0x20400, 0x20002, 88, 88, 0,
@@ -58,6 +58,18 @@ class Dylinker(unittest.TestCase):
         self.assertIsNone(made.one(macho.LC_MAIN))
         self.assertEqual(made.entry(), PAGE + 4)
         self.assertFalse(made.flags & macho.MH_PIE)
+
+    def test_the_start_is_in_the_registers_of_the_processor(self):
+        # The flavor, the count of 4 byte words, and the byte of the program counter in them.
+        for processor, flavor, words, counter in ((macho.X86_64, 4, 42, 128), (macho.ARM64, 6, 68, 256)):
+            made = macho.File(macho.as_dylinker(program(processor=processor)))
+            thread = made.one(macho.LC_UNIXTHREAD)
+            self.assertEqual(struct.unpack_from("<4I", thread),
+                             (macho.LC_UNIXTHREAD, 16 + 4 * words, flavor, words))
+            self.assertEqual(len(thread), 16 + 4 * words)
+            self.assertEqual(struct.unpack_from("<Q", thread, 16 + counter)[0], PAGE + 4)
+            self.assertEqual(sum(thread[16:]), sum(struct.pack("<Q", PAGE + 4)))
+            self.assertEqual(made.entry(), PAGE + 4)
 
     def test_only_its_commands_and_its_signature_change(self):
         before, after = program(), macho.as_dylinker(program())

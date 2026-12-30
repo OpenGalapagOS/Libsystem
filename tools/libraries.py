@@ -60,6 +60,29 @@ def aliases(path, prefix=""):
     return result
 
 
+def declared(sdk):
+    """Every function the headers of <math.h> declare for a program."""
+    names = set()
+    for header in ("math.h", "fenv.h", "complex.h"):
+        text = (sdk / "usr/include" / header).read_text(errors="replace")
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+        names |= set(re.findall(r"^\s*extern\s[^;{}()]*?\b(\w+)\s*\(", text, flags=re.M))
+    return names
+
+
+def doubles(names):
+    """(the double's function, the long double's) for a processor on which the two types are one."""
+    named = {"ldexp": "scalbn", "ldexpf": "scalbnf", "ldexpl": "scalbn",
+             "nexttoward": "nextafter", "nexttowardl": "nextafter"}
+    for name in sorted(names):
+        double = re.sub(r"l(_r)?$", r"\1", name)
+        if name in named:
+            yield named[name], name
+        # openlibm has fdiml() for every processor, in the file of fdim().
+        elif double in names and name != double and name != "fdiml" and not name.startswith("_"):
+            yield double, name
+
+
 def cmake_list(path, name):
     """The files of the first set(<name> ...) of a CMakeLists.txt."""
     body = re.search(rf"^\s*set\({name}\s(.*?)\)", path.read_text(), flags=re.M | re.S).group(1)
@@ -79,6 +102,7 @@ class Libraries:
     def __init__(self, builder, pins, host):
         self.b = builder
         self.here = builder.here
+        self.processor = builder.processor
         self.src = builder.src
         self.sdk = builder.sdk
         self.pins = pins
@@ -127,16 +151,20 @@ class Libraries:
         root = self.src / "llvm/compiler-rt/lib/builtins"
         lists = root / "CMakeLists.txt"
         names = []
-        for group in ("GENERIC_SOURCES", "GENERIC_TF_SOURCES", "BF16_SOURCES",
-                      "x86_80_BIT_SOURCES"):
+        groups = ["GENERIC_SOURCES", "GENERIC_TF_SOURCES", "BF16_SOURCES"]
+        if self.processor.long_double:
+            groups.append("x86_80_BIT_SOURCES")
+        for group in groups:
             names += [name for name in cmake_list(lists, group) if "$" not in name]
         names += """emutls.c enable_execute_stack.c eprintf.c atomic_flag_clear.c
             atomic_flag_clear_explicit.c atomic_flag_test_and_set.c
             atomic_flag_test_and_set_explicit.c atomic_signal_fence.c atomic_thread_fence.c
             gcc_personality_v0.c clear_cache.c atomic.c""".split()
-        machine = """cpu_model/x86.c i386/fp_mode.c x86_64/floatdidf.c x86_64/floatdisf.c
-            x86_64/floatdixf.c x86_64/floatundidf.S x86_64/floatundisf.S
-            x86_64/floatundixf.S""".split()
+        machine = {
+            "x86_64": """cpu_model/x86.c i386/fp_mode.c x86_64/floatdidf.c x86_64/floatdisf.c
+                x86_64/floatdixf.c x86_64/floatundidf.S x86_64/floatundisf.S x86_64/floatundixf.S""",
+            "arm64": "cpu_model/aarch64.c aarch64/fp_mode.c",
+        }[self.processor.name].split()
         replaced = {pathlib.PurePath(name).stem for name in machine}
         # Not in macOS's (Darwin-excludes/osx.txt).
         replaced |= set("apple_versioning addtf3 divtf3 multf3 powitf2 subtf3 trampoline_setup".split())
@@ -215,14 +243,14 @@ class Libraries:
         calls.mkdir()
         self.b.run(library, "the system calls' stubs", [
             "perl", root / "xcodescripts/create-syscalls.pl", self.src / "xnu/bsd/kern/syscalls.master",
-            root / "custom", root / "Platforms", "MacOSX", calls], env={"ARCHS": "x86_64"})
+            root / "custom", root / "Platforms", "MacOSX", calls], env={"ARCHS": self.processor.name})
         stubs = calls / "stubs.list"
         listed = stubs.read_text().split() if stubs.exists() else []
 
         # Two of the kernel's folders, without the others beside them.
         narrow = self.made / "osfmk"
         narrow.mkdir(exist_ok=True)
-        for name in ("x86_64", "kern"):
+        for name in (self.processor.own, "kern"):
             if not (narrow / name).is_symlink():
                 (narrow / name).symlink_to(self.src / "xnu/osfmk" / name)
 
@@ -238,13 +266,15 @@ class Libraries:
                         self.host, self.sdk,
                         ["-DKOBJECT_SERVER", f"-I{self.src / 'xnu/osfmk'}", "-user", user,
                          "-header", messages / f"{stem}.h", "-server", "/dev/null", folder / name],
-                        self.b.llvm)):
+                        self.b.llvm, self.processor.name)):
                     users.append(Unit(user, []))
 
         flags = """-Os -fdollars-in-identifiers -fno-common -fno-stack-protector
             -fno-stack-check -fno-builtin-calloc -momit-leaf-frame-pointer -DLIBSYSCALL_INTERFACE
             -D__DARWIN_VERS_1050=1 -DNO_SYSCALL_LEGACY -DCF_OPEN_SOURCE -DCF_EXCLUDE_CSTD_HEADERS
-            -D_FORTIFY_SOURCE=0 -Wno-int-conversion -DSYSCALL_PRE1050""".split()
+            -D_FORTIFY_SOURCE=0 -Wno-int-conversion""".split()
+        if self.processor.before_10_5:
+            flags.append("-DSYSCALL_PRE1050")
         flags += includes(root, "mach os wrappers wrappers/string wrappers/libproc "
                           "wrappers/libproc/spawn wrappers/spawn custom")
         flags += ["-I", str(messages), "-I", str(calls), "-I", str(narrow),
@@ -285,16 +315,16 @@ class Libraries:
         inside = [*includes(root, "private include internal src/os/resolver"), *PRIVATE]
 
         def files(folders):
-            return [path for folder in folders.split()
+            """Those of the folders, where + is the one of the processor."""
+            return [path for folder in folders.replace("+", self.processor.name).split()
                     for path in sorted((root / "src" / folder).glob("*"))
                     if path.suffix in COMPILED]
 
         # bzero.c has a memset() of its own, and the library exports another under that name.
         units = [Unit(path, ["-Dmemset=_platform_bzero_memset"] if path.name == "bzero.c" else [])
-                 for path in files(". atomics atomics/common atomics/x86_64 cachecontrol/generic "
-                                   "cachecontrol/x86_64 setjmp/generic setjmp/x86_64 simple "
-                                   "string/generic string/x86_64 timingsafe/x86_64 "
-                                   "ucontext/generic ucontext/x86_64")]
+                 for path in files(". atomics atomics/common atomics/+ cachecontrol/generic "
+                                   "cachecontrol/+ setjmp/generic setjmp/+ simple string/generic "
+                                   "timingsafe/+ ucontext/generic ucontext/+")]
         for unit in units:
             unit.flags += ["-DOSSPINLOCK_USE_INLINED=1", "-DOS_UNFAIR_LOCK_INLINE=0"]
         units += [Unit(path, ["-DOSSPINLOCK_USE_INLINED=0", "-DOSSPINLOCK_DEPRECATED=0",
@@ -308,7 +338,7 @@ class Libraries:
 
         # dyld's copy: it is compiled for a program that has no libSystem.
         units = [Unit(path, []) for path in files("string/generic simple atomics atomics/common os")]
-        units += [Unit(root / "src/atomics/x86_64" / name, []) for name in ("OSAtomic.s", "pfz.s")]
+        units += [Unit(path, []) for path in files("atomics/+") if path.name != "OSAtomicFifo.c"]
         objects = self.b.compile("dyld_platform", units, [
             *self.PLATFORM, "-ffreestanding", "-fno-builtin", "-DVARIANT_DYLD=1",
             "-DVARIANT_STATIC=1", "-DVARIANT_NO_RESOLVERS=1", "-DLONG_BIT=__LONG_WIDTH__",
@@ -409,7 +439,8 @@ class Libraries:
         for group, more in groups.items():
             for unit in self.units(project, group):
                 name = unit.source.relative_to(root).as_posix()
-                if name.startswith("i386/"):
+                if name.startswith("i386/") or (
+                        name.startswith("x86_64/") and self.processor.name != "x86_64"):
                     continue
                 own = list(unit.flags)
                 if name == "gen/FreeBSD/daemon.c":
@@ -417,8 +448,11 @@ class Libraries:
                 flags_of[name] = (own, more)
                 units.append(Unit(unit.source, [*self.NORMAL, *self.c11(unit), *more, *own]))
         if not any(unit.source.parts[-3:-1] == ("x86_64", "gen") for unit in units):
-            units += [Unit(path, []) for path in sorted((root / "x86_64/gen").glob("*.s"))]
-        for names, settings in self.VARIANTS.values():
+            units += [Unit(path, []) for path in
+                      sorted((root / self.processor.name / "gen").glob("*.s"))]
+        for variant, (names, settings) in self.VARIANTS.items():
+            if variant in ("PRE1050", "INODE32") and not self.processor.before_10_5:
+                continue
             wanted = set(names.split())
             for name, (own, more) in flags_of.items():
                 path = pathlib.PurePath(name)
@@ -571,7 +605,8 @@ class Libraries:
                     [f"-I{root}", f"-I{root / 'src'}",
                      "-user", messages / f"{stem}User.c", "-server", messages / f"{stem}Server.c",
                      "-header", messages / f"{stem}.h", "-sheader", messages / f"{stem}Server.h",
-                     root / f"src/{name}.defs"], self.b.llvm)):
+                     root / f"src/{name}.defs"], self.b.llvm,
+                    self.processor.name)):
                 units += [Unit(messages / f"{stem}{user}.c", []) for user in users.split()]
         units += self.units("libdispatch/libdispatch.xcodeproj", "libdispatch")
         units.append(self.own("work_interval_instance.c"))
@@ -606,20 +641,25 @@ class Libraries:
         root = self.src / "openlibm"
         files = {}
         # What amd64 has in assembler replaces the C file of the same name.
-        for folder in ("amd64", "ld80", "src", "bsdsrc"):
+        for folder in (*self.processor.openlibm.split(), "src", "bsdsrc"):
             text = re.sub(r"#[^\n]*", "", (root / folder / "Make.files").read_text())
+            if not self.processor.long_double:
+                text = re.sub(r"^ifeq \(\$\(LONG_DOUBLE_NOT_DOUBLE\),1\)$.*?^endif$", "", text,
+                              flags=re.M | re.S)
             for name in re.findall(r"[\w.]+\.[cS]\b", text):
                 files.setdefault(pathlib.PurePath(name).stem, root / folder / name)
         for name in "fenv s_fpclassify s_isfinite s_isnormal s_signbit".split():
-            files.pop(name)
+            files.pop(name, None)
         flags = ["-O3", "-fno-builtin", "-fno-strict-aliasing", "-fPIC", "-D__BSD_VISIBLE",
-                 *includes(root, ". include amd64 src ld80")]
+                 *includes(root, f". include {self.processor.openlibm} src")]
         units = [Unit(path, ["-std=c99", "-fno-gnu89-inline"] if path.suffix == ".c"
                       else ["-DASSEMBLER"]) for path in files.values()]
         objects = self.b.compile("system_m", units, flags)
-        objects += self.b.compile("system_m_own", [self.own("fenv.c"), self.own("math.c")],
+        objects += self.b.compile("system_m_own", [self.own(f"fenv_{self.processor.name}.c"), self.own("math.c")],
                                   ["-O2", "-std=gnu17", "-fno-builtin", "-frounding-math"])
-        self.member("system_m", objects, version=self.pins["openlibm_version"])
+        same = [] if self.processor.long_double else doubles(declared(self.sdk))
+        self.member("system_m", objects, *(f"-Wl,-alias,_{name},_{other}" for name, other in same),
+                    version=self.pins["openlibm_version"])
 
     def digest(self):
         """The digests, for libcorecrypto and for dyld. Of OpenSSL these files alone are compiled, and
@@ -670,6 +710,7 @@ class Libraries:
     # Headers a file uses and does not name, and a name the SDK's headers no longer have.
     DYLD_OWN = {
         "FileManager.cpp": ["-include", "sys/fsgetpath_private.h"],
+        "DyldDelegates.cpp": ["-include", "sys/mman_private.h"],
         "DyldProcessConfig.cpp": ["-include", "fcntl.h", "-DPLATFORM_IOSMAC=PLATFORM_MACCATALYST"],
     }
 
@@ -821,12 +862,14 @@ class Libraries:
 
     def objc(self):
         root = self.src / "objc4"
-        flags = """-Os -momit-leaf-frame-pointer -fobjc-legacy-dispatch
+        flags = """-Os -momit-leaf-frame-pointer
             -fdollars-in-identifiers -fno-objc-convert-messages-to-runtime-calls -fvisibility=hidden
             -fvisibility-inlines-hidden -fno-common -fstrict-aliasing
             -DOS_OBJECT_USE_OBJC=0 -DNDEBUG=1 -D_LIBCPP_VISIBLE= -DOBJC_WITHOUT_DELAY_INIT=1
             """.split()
-        # LLVM's ptrauth.h does not have these. They sign pointers, which x86_64 does not do.
+        if self.processor.name == "x86_64":
+            flags.append("-fobjc-legacy-dispatch")
+        # LLVM's ptrauth.h does not have these. They sign pointers, which is not done here.
         flags += [f"-D__ptrauth_{name}=" for name in (
             "objc_method_list_imp", "objc_method_list_pointer", "objc_sel", "cxx_vtable_pointer")]
         flags += ["-Dptrauth_function_pointer_type_discriminator(type)=0",

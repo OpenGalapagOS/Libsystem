@@ -24,7 +24,8 @@ class Mig(unittest.TestCase):
             before = os.getcwd()
             os.chdir(started)
             try:
-                headers.mig(host, folder / "sdk", ["task.defs"], "/llvm")
+                headers.mig(host, folder / "sdk", ["task.defs"], "/llvm",
+                            "i386")
             finally:
                 os.chdir(before)
             self.assertEqual(list(started.iterdir()), [])
