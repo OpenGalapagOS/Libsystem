@@ -49,6 +49,16 @@ int bench_main(void)
 	SAME(found, 100);
 	SAME(rmdir("/tmp/nest"), -1);
 	SAME(errno, ENOTEMPTY);
+	char target[20] = "", path[1024];
+	SAME(symlink("nest", "/tmp/tree"), 0);
+	SAME(readlink("/tmp/tree", target, sizeof(target)), 4);
+	CHECK(!strcmp(target, "nest") && !stat("/tmp/tree/egg-3", &its) && its.st_size == 9);
+	int folder = open("/tmp/tree", O_RDONLY | O_DIRECTORY);
+	SAME(fcntl(folder, F_GETPATH, path), 0);
+	CHECK(!strcmp(path, "/private/tmp/nest"));
+	SAME(chmod("/tmp/finch", 0400), 0);
+	SAME(stat("/tmp/finch", &its), 0);
+	SAME(its.st_mode & 0777, 0400);
 	SAME(rename("/tmp/finch", "/tmp/nest/finch"), 0);
 	SAME(unlink("/tmp/nest/finch"), 0);
 	return bench_wrong;
