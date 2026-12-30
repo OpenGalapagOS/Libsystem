@@ -7,9 +7,7 @@
 # Nothing starts the files here: the kernel they are for does not run programs yet. Only the logs and
 # the lists of names are uploaded, not the files and not the sources.
 #
-# GalapagOS is private for now, and a workflow cannot read another private repository by itself. Until
-# it is public, this needs the secret GALAPAGOS_KEY: the private half of a deploy key of GalapagOS that
-# can only read.
+# Our own machine runs the same build, so this is for showing that it also works elsewhere.
 name: Test
 
 on:
@@ -30,7 +28,6 @@ jobs:
     timeout-minutes: 120
     env:
       LIBSYSTEM_WORK: ${{ github.workspace }}/.scratch/work
-      LIBSYSTEM_GALAPAGOS: ${{ github.workspace }}/.scratch/GalapagOS
       CCACHE_DIR: ${{ github.workspace }}/.scratch/ccache
       CCACHE_COMPILERCHECK: content
     steps:
@@ -44,19 +41,6 @@ jobs:
       - name: Run the tests
         run: bash scripts/test.sh
 
-      - name: Read which GalapagOS is used
-        id: galapagos
-        run: sed -n 's/^galapagos_revision=/commit=/p' revision >> "$GITHUB_OUTPUT"
-
-      - name: Get its pins
-        uses: actions/checkout@v4
-        with:
-          repository: OpenGalapagOS/GalapagOS
-          ref: ${{ steps.galapagos.outputs.commit }}
-          path: .scratch/GalapagOS
-          ssh-key: ${{ secrets.GALAPAGOS_KEY }}
-          persist-credentials: false
-
       - name: Install the tools
         run: |
           sudo apt-get update -q
@@ -69,16 +53,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            .scratch/GalapagOS/.scratch/sources/*
-            !.scratch/GalapagOS/.scratch/sources/xnu
-          key: sources-${{ steps.galapagos.outputs.commit }}
+            .scratch/work/sources/*
+            !.scratch/work/sources/xnu
+          key: sources-${{ hashFiles('revision') }}
 
       - name: Restore the compiler's cache
         id: ccache
         uses: actions/cache/restore@v4
         with:
           path: .scratch/ccache
-          key: objects-${{ hashFiles('**/*.py', 'revision', 'include/**', 'lib/**', 'patches/**') }}
+          key: objects-${{ hashFiles('build.py', 'tools/**', 'revision', 'include/**', 'lib/**', 'patches/**') }}
           restore-keys: objects-
 
       - name: Fetch the sources
@@ -91,8 +75,8 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            .scratch/GalapagOS/.scratch/sources/*
-            !.scratch/GalapagOS/.scratch/sources/xnu
+            .scratch/work/sources/*
+            !.scratch/work/sources/xnu
           key: ${{ steps.sources.outputs.cache-primary-key }}
 
       - name: Build and check

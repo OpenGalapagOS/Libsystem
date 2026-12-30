@@ -96,7 +96,7 @@ against `develop`, with one logical change per commit and a test for every behav
 ## License
 
 [Apache-2.0](LICENSE) for what is written here. Each patch has the licence of the file it changes,
-which is the Apple Public Source License 2.0 for all of today's. The fetched sources keep their own.
+which is the [Apple Public Source License 2.0](patches/APPLE_LICENSE) for all of today's. The fetched sources keep their own.
 libclosure's files name none, so what is made from it (`libsystem_blocks`) is not to be handed on
 until that is settled.
 
