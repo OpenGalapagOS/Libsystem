@@ -32,6 +32,8 @@ NEEDED = {
         "__libc_initializer _realpath$DARWIN_EXTSN",
     f"{SYSTEM}/libdyld.dylib": "_dlopen _dlsym _dladdr __dyld_initializer __tlv_bootstrap",
     f"{SYSTEM}/libdispatch.dylib": "_dispatch_async _dispatch_main _libdispatch_init",
+    f"{SYSTEM}/libcorecrypto.dylib":
+        "_ccsha1_di _ccsha256_di _ccsha384_di _ccdigest_init _ccrng_generate",
     f"{SYSTEM}/libsystem_info.dylib": "_getaddrinfo _getpwnam",
     f"{SYSTEM}/libsystem_blocks.dylib": "__Block_copy __NSConcreteStackBlock",
     f"{SYSTEM}/libunwind.dylib": "__Unwind_RaiseException _unw_step",
@@ -120,6 +122,14 @@ class Check:
                 if line.split() and not set(line.split()) & (set(self.members) | set(NOT_MADE)):
                     self.say(LIBSYSTEM, f"{line} of Apple's list is neither made nor explained")
 
+    def openssl(self):
+        """The names of the OpenSSL that is inside are nobody else's: a program that brings its own must
+        get that one."""
+        inside = sorted(name for name in self.exports(f"{SYSTEM}/libcorecrypto.dylib")
+                        if not name.startswith("_cc"))
+        if inside:
+            self.say("libcorecrypto", f"passes on {' '.join(inside)}")
+
     def math(self):
         """Every function the headers of <math.h> declare for a program is in libSystem."""
         declared = set()
@@ -199,6 +209,7 @@ class Check:
             if install != LIBSYSTEM:
                 (lists / f"{pathlib.PurePath(install).stem}.txt").write_text("\n".join(lines) + "\n")
         self.libsystem()
+        self.openssl()
         self.math()
         self.dyld()
         self.hello()

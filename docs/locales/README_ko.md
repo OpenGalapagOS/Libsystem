@@ -32,7 +32,8 @@ bash scripts/test.sh                        # 네트워크 없이 도는 시험�
 ```
 
 x86_64 Linux에 [uv](https://docs.astral.sh/uv/), git, clang과 lld와 LLVM 20, Linux용 C 컴파일러, bison,
-flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하는 일과 파일이 놓이는 자리는
+flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 ARM용 Linux C 컴파일러
+(`gcc-aarch64-linux-gnu`)와 `qemu-aarch64`(`qemu-user`)도 필요합니다. 단계마다 하는 일과 파일이 놓이는 자리는
 `build.py` 의 첫머리에 있습니다. 라이브러리 하나가 실패해도 나머지는 계속 짓고, 컴파일되지 않은 파일과
 없는 기호는 `out/summary.txt` 에 모두 적습니다.
 
@@ -48,9 +49,9 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하
 
 ## macOS와 다른 점
 
-- **해시:** SHA-1과 SHA-2가 아직 없습니다. 값을 지어내면 안 되므로, 부르면 함수 이름을 말하고 프로그램을
-  끝냅니다. Intel에서는 dyld가 코드 서명을 볼 때만 부릅니다. ARM에서는 libmalloc이 모든 프로그램의
-  시작에서 부르므로, ARM용을 지으려면 이것이 먼저 있어야 합니다.
+- **암호:** `libcorecrypto` 에는 libSystem과 dyld가 부르는 해시(SHA-1과 SHA-2)와 난수가 있습니다. 해시는
+  C로 쓴 OpenSSL의 코드이고, 프로세서의 해시 명령은 쓰지 않습니다. 대칭 암호와 `CommonCrypto` 는 아직
+  없습니다.
 - **난수:** `arc4random(3)` 이 매번 커널에 묻습니다. macOS는 프로세스 안에 생성기를 둡니다.
 - **서비스:** `syslog(3)` 와 `os_log(3)` 는 아무 데도 쓰지 않고, `notify(3)` 와 XPC는 서버가 없다고
   답합니다. 진짜는 GalapagOS의 launchd와 함께 옵니다.
