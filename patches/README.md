@@ -15,7 +15,7 @@ not here: `build.py fetch` gets them at the pinned revision, and applies the pat
 The patches to XNU's kernel are in DSX, in `dsx/kernel/xnu/patches/`, which builds the kernel.
 
 A patch to a file under the Apple Public Source License 2.0 is under that licence, as the file is,
-and says so in its first lines. This repository's own files are under the Apache License 2.0.
+and says so in its first lines. Its text is in `APPLE_LICENSE`. This repository's own files are under the Apache License 2.0.
 
 ## What was read in Apple's published sources
 

@@ -66,7 +66,7 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. 단계마다 하
 ## 라이선스
 
 여기서 쓴 것은 [Apache-2.0](../../LICENSE)입니다. 패치는 고치는 파일의 라이선스를 따르고, 지금 있는 것은
-모두 Apple Public Source License 2.0입니다. 받아 오는 소스는 저마다의 라이선스를 지킵니다.
+모두 [Apple Public Source License 2.0](../../patches/APPLE_LICENSE)입니다. 받아 오는 소스는 저마다의 라이선스를 지킵니다.
 libclosure의 파일에는 라이선스가 적혀 있지 않으므로, 그것으로 지은 `libsystem_blocks` 는 이 문제가 풀릴
 때까지 넘겨주지 않습니다.
 
