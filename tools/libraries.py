@@ -78,8 +78,8 @@ def doubles(names):
         double = re.sub(r"l(_r)?$", r"\1", name)
         if name in named:
             yield named[name], name
-        # openlibm has fdiml() for every processor, in the file of fdim().
-        elif double in names and name != double and name != "fdiml" and not name.startswith("_"):
+        # openlibm has these two for every processor, in the file of the double's.
+        elif double in names and name != double and name not in ("fdiml", "scalblnl") and not name.startswith("_"):
             yield double, name
 
 
