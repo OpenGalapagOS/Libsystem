@@ -9,7 +9,7 @@ does not know ends the test with its number. dyld itself is not there. dyld.c ha
 its library that are asked for, and any other name of it ends the test as well.
 
 This is for tests alone. Nothing of it is handed out, and it is no way to run a program: there is one
-thread, no file and no other process.
+thread and no other process, and the only files are in a folder of the test's own.
 """
 
 import dataclasses
@@ -184,6 +184,18 @@ class Bench:
             made.replace(program)
         return [*runner, str(program)]
 
+    def files(self):
+        """The folder that is `/` to the test: empty but for the times of the world, where macOS has them."""
+        folder = self.folder / "files"
+        zones = folder / "private/var/db/timezone"
+        if not folder.exists():
+            zones.mkdir(parents=True)
+            (zones / "zoneinfo").symlink_to("/usr/share/zoneinfo")
+            (folder / "private/tmp").mkdir()
+            for name in ("tmp", "var"):
+                (folder / name).symlink_to(f"private/{name}")
+        return folder
+
     def run(self):
         """(what the program ended with, what it wrote)."""
         data = bytearray()
@@ -200,6 +212,8 @@ class Bench:
             struct.pack_into(f"<{form}", page, at, *values)
         plan.append(f"map {where:x} {size:x} {len(data):x}")
         data += page
+        # The test is the program, too: it is asked for what a program has in its file.
+        plan.append(f"program {self.test.base:x}")
         plan += [f"says {symbol.address + image.base:x}" for image in self.order for symbol in image.symbols
                  if symbol.name == "_gCRAnnotations"]
         # libSystem starts first, as dyld does it, and with it its members and libobjc.
@@ -216,6 +230,7 @@ class Bench:
         (self.folder / "memory").write_bytes(data)
         (self.folder / "plan").write_text("\n".join(plan) + "\n")
         done = subprocess.run([*self.host(), self.folder / "plan", self.folder / "memory"], text=True,
+                              env={**os.environ, "BENCH_FILES": str(self.files())},
                               errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
         return done.returncode, re.sub(r"<([0-9a-f]+)>", lambda found: self.name(int(found[1], 16)), done.stdout)
 

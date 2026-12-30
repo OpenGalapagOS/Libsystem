@@ -4,13 +4,16 @@
 // The instructions that would ask macOS's kernel stop instead (SIGILL). What the tests need is answered
 // here, with memory of this process. Any other ask is told and ends the program.
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <ucontext.h>
@@ -184,6 +187,138 @@ static int message(int number, unsigned *m)
 	return 1;
 }
 
+// The files of a test are in a folder of its own, which is `/` to it.
+static const char *place(unsigned long path, char room[PATH_MAX])
+{
+	const char *folder = getenv("BENCH_FILES");
+	snprintf(room, PATH_MAX, "%s/%s", folder ? folder : "/nowhere", (const char *)path);
+	return room;
+}
+
+static long told(long got, const struct stat *its, unsigned char *to)
+{
+	if (got < 0) {
+		return got;
+	}
+	memset(to, 0, 144);
+	*(int *)to = (int)its->st_dev;
+	((unsigned short *)to)[2] = (unsigned short)its->st_mode;
+	((unsigned short *)to)[3] = (unsigned short)its->st_nlink;
+	((unsigned long *)to)[1] = its->st_ino;
+	((unsigned *)to)[4] = ((unsigned *)to)[5] = 501;
+	memcpy(to + 32, &its->st_atim, 16);
+	memcpy(to + 48, &its->st_mtim, 16);
+	memcpy(to + 64, &its->st_ctim, 16);
+	memcpy(to + 80, &its->st_ctim, 16);
+	((long *)to)[12] = its->st_size;
+	((long *)to)[13] = its->st_blocks;
+	((int *)to)[28] = (int)its->st_blksize;
+	return 0;
+}
+
+// The numbers of errors differ from 35 on.
+static int theirs_of(int error)
+{
+	switch (error) {
+	case EAGAIN: return 35;
+	case ENAMETOOLONG: return 63;
+	case ENOTEMPTY: return 66;
+	case ELOOP: return 62;
+	}
+	return error;
+}
+
+// What is asked of files. False where it is something else that is asked.
+static int files(int number, unsigned long *a, long *got)
+{
+	static const int flags[][2] = {{0x4, O_NONBLOCK}, {0x8, O_APPEND}, {0x100, O_NOFOLLOW}, {0x200, O_CREAT},
+	    {0x400, O_TRUNC}, {0x800, O_EXCL}, {0x100000, O_DIRECTORY}, {0x1000000, O_CLOEXEC}};
+	char room[PATH_MAX], other[PATH_MAX], names[1024];
+	struct stat its;
+	int how = (int)a[1] & 3;
+
+	switch (number) {
+	case 5: // open, and the same of a function that cannot be cancelled
+	case 398:
+		for (unsigned long one = 0; one < sizeof(flags) / sizeof(flags[0]); one++) {
+			how |= a[1] & flags[one][0] ? flags[one][1] : 0;
+		}
+		*got = open(place(a[0], room), how, (int)a[2]);
+		return 1;
+	case 6: // close
+	case 399:
+		*got = close((int)a[0]);
+		return 1;
+	case 3: // read
+	case 396:
+		*got = read((int)a[0], (void *)a[1], a[2]);
+		return 1;
+	case 4: // write
+	case 397:
+		*got = write((int)a[0], (void *)a[1], a[2]);
+		return 1;
+	case 199: // lseek
+		*got = lseek((int)a[0], (long)a[1], (int)a[2]);
+		return 1;
+	case 338: // stat
+		*got = told(stat(place(a[0], room), &its), &its, (void *)a[1]);
+		return 1;
+	case 339: // fstat
+		*got = told(fstat((int)a[0], &its), &its, (void *)a[1]);
+		return 1;
+	case 340: // lstat
+		*got = told(lstat(place(a[0], room), &its), &its, (void *)a[1]);
+		return 1;
+	case 345: // statfs and fstatfs: all is on one volume
+	case 346:
+		*got = number == 345 ? access(place(a[0], room), F_OK) : fcntl((int)a[0], F_GETFD);
+		if (*got >= 0) {
+			memset((void *)a[1], 0, 2168);
+			((int *)a[1])[0] = ((int *)a[1])[1] = 4096;
+			((unsigned long *)a[1])[1] = ((unsigned long *)a[1])[2] = ((unsigned long *)a[1])[3] = 1 << 20;
+			strcpy((char *)a[1] + 72, "apfs");
+			strcpy((char *)a[1] + 88, "/");
+			*got = 0;
+		}
+		return 1;
+	case 33: // access
+		*got = access(place(a[0], room), (int)a[1]);
+		return 1;
+	case 58: // readlink
+		*got = readlink(place(a[0], room), (void *)a[1], a[2]);
+		return 1;
+	case 10: // unlink
+		*got = unlink(place(a[0], room));
+		return 1;
+	case 128: // rename
+		*got = rename(place(a[0], room), place(a[1], other));
+		return 1;
+	case 136: // mkdir
+		*got = mkdir(place(a[0], room), (unsigned)a[1]);
+		return 1;
+	case 137: // rmdir
+		*got = rmdir(place(a[0], room));
+		return 1;
+	case 344: { // getdirentries64(folder, where to, size, place): the end of the room holds flags
+		long given = syscall(SYS_getdents64, (int)a[0], names, sizeof(names)), wrote = 0;
+		for (long at = 0; at < given; at += *(unsigned short *)(names + at + 16)) {
+			char *name = names + at + 19, *to = (char *)a[1] + wrote;
+			unsigned short length = (unsigned short)strlen(name), size = (unsigned short)((21 + length + 1 + 3) & ~3);
+			memcpy(to, names + at, 16);
+			memcpy(to + 16, &size, 2);
+			memcpy(to + 18, &length, 2);
+			to[20] = names[at + 18];
+			strcpy(to + 21, name);
+			wrote += size;
+		}
+		*(unsigned *)(a[1] + a[2] - 4) = 0;
+		*got = given < 0 ? given : wrote;
+		return 1;
+	}
+	}
+	return 0;
+}
+
 static long answer(ucontext_t *context, enum kind kind, int number, unsigned long *a, int *error)
 {
 	struct timespec now;
@@ -194,13 +329,11 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		fprintf(stderr, "%s %d (%lx, %lx, %lx, %lx, %lx, %lx)\n", kinds[kind], number, a[0], a[1], a[2], a[3],
 		    a[4], a[5]);
 	}
+	if (kind == UNIX && files(number, a, &got)) {
+		*error = got < 0;
+		return got < 0 ? theirs_of(errno) : got;
+	}
 	switch (kind << 16 | number) {
-	case UNIX << 16 | 4: // write
-	case UNIX << 16 | 397: // the same, of a function that cannot be cancelled
-		if (a[0] == 1 || a[0] == 2) {
-			return write(a[0], (void *)a[1], a[2]);
-		}
-		break;
 	case UNIX << 16 | 1: // exit
 		_exit(a[0]);
 	case MACH << 16 | 28: // task_self
@@ -268,17 +401,9 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 			*(unsigned *)a[2] = 0;
 		}
 		return 0;
-	case UNIX << 16 | 5: // open: no file is there (ENOENT)
-	case UNIX << 16 | 398:
-	case UNIX << 16 | 33: // access
-	case UNIX << 16 | 58: // readlink
-	case UNIX << 16 | 338: // stat and lstat
-	case UNIX << 16 | 340:
+	case UNIX << 16 | 220: // getattrlist: the volume has no such lists (ENOTSUP), and stat(2) is asked then
 		*error = 1;
-		return 2;
-	case UNIX << 16 | 339: // fstat: there are no files (EBADF)
-		*error = 1;
-		return 9;
+		return 45;
 	case UNIX << 16 | 54: // ioctl: nothing is a terminal (ENOTTY)
 		*error = 1;
 		return 25;
@@ -441,6 +566,10 @@ int main(int count, char **given)
 		}
 		if (!strcmp(what, "says")) {
 			said[sayers++] = (unsigned long *)at;
+			continue;
+		}
+		if (!strcmp(what, "program")) {
+			variables[0] = (void *)at;
 			continue;
 		}
 		int (*function)(int, char **, const char **, const char **, void *) = (void *)at;
