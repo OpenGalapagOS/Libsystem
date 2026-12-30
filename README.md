@@ -23,8 +23,10 @@ Apple's sources are not in this repository. They are fetched at the versions tha
 ## Status
 
 The build is for x86_64 and arm64 and finishes for both: every library is made, no name is missing, and what
-`tools/check.py` looks at is as it should be (2026-12-30, Ubuntu 24.04, LLVM 20.1.2). None of the files
-has been started. That waits for the kernel of
+`tools/check.py` looks at is as it should be (2026-12-30, Ubuntu 24.04, LLVM 20.1.2). In a bench on
+Linux libSystem starts, and functions for text, memory, sorting, mathematics, digests, Objective-C and C++
+give the right answers on both processors (`tests/built/`). No program has been started. That waits for
+the kernel of
 [DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from, to
 run programs.
 
@@ -53,6 +55,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `tools/libraries.py` | the files and the settings of each library. The files are read from each project's own Xcode project, so a new version brings its own |
 | `tools/macho.py` | makes dyld's kind of file of a linked program, which lld cannot |
 | `tools/check.py` | checks the finished files without starting them |
+| `tests/built/` | calls functions of the finished files in a process of Linux. The kernel's and dyld's answers are the tests' own, so this is no way to run a program |
 | `tools/licences.py` | writes the licences of every source into `licences/`. They go wherever the files go |
 | `undefined.txt` | the names a library is linked with although nothing defines them |
 | `hello/` | the first program |

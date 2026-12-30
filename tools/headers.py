@@ -370,6 +370,8 @@ class Headers:
         for name in ("math.h", "fenv.h"):
             self.copy(self.include / name, self.include / f"architecture/{self.processor.family}" / name)
         self.flat("Libm/Source", ["nan.h", "complex.h"])
+        # Where the two are one type, as they were on the first iPhones.
+        self.replace("complex.h", "#elif defined(__arm__)\n", "#elif defined(__arm__) || defined(__arm64__)\n")
 
     def libraries(self):
         self.tree("architecture", "architecture")

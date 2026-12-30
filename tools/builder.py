@@ -10,6 +10,8 @@ import shlex
 import shutil
 import subprocess
 
+import macho
+
 # What the compiler and the linker write in front of what is wrong.
 WRONG = re.compile(r"(?:fatal )?error:|undefined symbol|duplicate symbol")
 
@@ -165,8 +167,9 @@ class Builder:
         return self.run(library, f"link {output.name}", command)
 
     def dylib(self, library, objects, tree, install, arguments, version="1", compatibility="1"):
-        return self.link(
-            library, objects, pathlib.Path(f"{tree}{install}"),
+        output = pathlib.Path(f"{tree}{install}")
+        good = self.link(
+            library, objects, output,
             [
                 "-dynamiclib", f"-Wl,-install_name,{install}",
                 f"-Wl,-current_version,{version}",
@@ -174,6 +177,9 @@ class Builder:
                 *arguments,
             ],
         )
+        if good:
+            output.write_bytes(macho.once(output.read_bytes()))
+        return good
 
     # What came of it
 

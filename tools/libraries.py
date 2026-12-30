@@ -652,7 +652,10 @@ class Libraries:
             files.pop(name, None)
         flags = ["-O3", "-fno-builtin", "-fno-strict-aliasing", "-fPIC", "-D__BSD_VISIBLE",
                  *includes(root, f". include {self.processor.openlibm} src")]
-        units = [Unit(path, ["-std=c99", "-fno-gnu89-inline"] if path.suffix == ".c"
+        # openlibm calls these with a double. macOS's of the same names take a long double, and those for a
+        # double have a d.
+        doubles_of = [f"-D__{name}=__{name}d" for name in ("isfinite", "isnormal", "signbit")]
+        units = [Unit(path, ["-std=c99", "-fno-gnu89-inline", *doubles_of] if path.suffix == ".c"
                       else ["-DASSEMBLER"]) for path in files.values()]
         objects = self.b.compile("system_m", units, flags)
         objects += self.b.compile("system_m_own", [self.own(f"fenv_{self.processor.name}.c"), self.own("math.c")],
@@ -856,6 +859,13 @@ class Libraries:
         cxx = str(self.b.root / "usr/lib/libc++.1.dylib")
         self.final("objc", self.objc_objects, "/usr/lib/libobjc.A.dylib",
                    [tree, *self.objc_link, abi, cxx, system], self.pins["objc4_version"])
+        # Code that libobjc copies for each block that becomes a method. It looks for it one page of 16 KiB
+        # into the library, on both processors.
+        root = self.src / "objc4"
+        units = self.units("objc4/objc.xcodeproj", "objc-trampolines")
+        trampolines = self.b.compile("objc-trampolines", units, ["-Os", *includes(root, "runtime"), *PRIVATE])
+        self.final("objc-trampolines", trampolines, "/usr/lib/libobjc-trampolines.dylib",
+                   [tree, "-Wl,-segalign,0x4000", system], self.pins["objc4_version"])
         hello = self.b.compile("hello", [Unit(self.here / "hello/hello.c", [])], ["-Os"])
         self.b.link("hello", hello, self.b.root / "hello",
                     [tree, "-Wl,-undefined,error", system])

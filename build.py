@@ -4,8 +4,8 @@
     build.py fetch      the sources GalapagOS pins, with this repository's patches
     build.py headers    also the build's own tools and the headers everything is compiled with
     build.py build      also dyld, libSystem and its members, libc++, libobjc and the first program
-    build.py check      also what is checked of the files (tools/check.py), and the tests that need the
-                        sources (tests/sourced/)
+    build.py check      also what is checked of the files (tools/check.py), the tests that need the
+                        sources (tests/sourced/), and those that call the files (tests/built/)
 
 It needs an x86_64 Linux with the programs in NEEDED and CHECKING below and clang, lld and LLVM 20. Each
 processor has a folder of its own, <work>/x86_64 and <work>/arm64: the files are in root/, and what
@@ -77,10 +77,10 @@ def llvm_folder():
         stdout=subprocess.PIPE).stdout.strip()).parent
 
 
-def sourced(work):
-    """What fails of the tests that compile files of the sources for this computer."""
+def tested(work, folder):
+    """What fails of the tests in a folder of tests/ that need what the build has."""
     wrong = []
-    for test in sorted((HERE / "tests/sourced").glob("*_test.py")):
+    for test in sorted((HERE / "tests" / folder).glob("*_test.py")):
         done = subprocess.run([sys.executable, str(test)], text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, env={**os.environ, "LIBSYSTEM_WORK": str(work)})
         print(done.stdout, end="", flush=True)
@@ -165,9 +165,10 @@ def main():
                  for name in licences.write(work / "src", pinned, work / "licences")]
         print(told(wrong, "the licences"), end="")
     if stage == "check":
-        failed = sourced(work)
-        print(told(failed, "the tests with the sources"), end="")
-        wrong += failed
+        for folder, what in (("sourced", "the tests with the sources"), ("built", "the tests with the files")):
+            failed = tested(work, folder)
+            print(told(failed, what), end="")
+            wrong += failed
     return 0 if all(good) and not wrong else 1
 
 

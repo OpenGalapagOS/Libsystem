@@ -20,7 +20,9 @@ Apple의 소스는 이 레포에 없습니다. [GalapagOS](https://github.com/Op
 ## 상태
 
 x86_64용과 arm64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어지고, 없는 기호가 없으며, `tools/check.py` 의
-검사를 통과합니다(2026-12-30, Ubuntu 24.04, LLVM 20.1.2). 지은 파일을 실행해 본 적은 없습니다. 이 코드가 온
+검사를 통과합니다(2026-12-30, Ubuntu 24.04, LLVM 20.1.2). Linux의 시험대에서는 두 프로세서
+모두 libSystem이 시작되고, 문자열, 메모리, 정렬, 수학, 해시, Objective-C, C++의 함수가 맞는 답을
+냅니다(`tests/built/`). 프로그램을 띄워 본 적은 없습니다. 이 코드가 온
 [DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)의 커널이 프로그램을 돌릴 수 있어야
 합니다.
 

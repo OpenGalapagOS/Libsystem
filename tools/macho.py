@@ -36,6 +36,26 @@ SIGNATURE, CODE_DIRECTORY = 0xFADE0CC0, 0xFADE0C02
 
 
 @dataclasses.dataclass
+class Symbol:
+    name: str
+    address: int
+    section: int
+    exported: bool
+
+
+@dataclasses.dataclass
+class Fixup:
+    """An address in the file that is written when it is loaded: that of another place in the file
+    (`target`), or of a name in the library with this number in the file's list."""
+
+    address: int
+    target: int
+    name: str = None
+    library: int = 0
+    weak: bool = False
+
+
+@dataclasses.dataclass
 class Section:
     segment: str
     name: str
@@ -98,6 +118,68 @@ class File:
         found = [raw for command, raw in self.commands if command == kind]
         return found[0] if len(found) == 1 else None
 
+    def symbols(self):
+        """Every name the file has itself."""
+        raw = self.one(LC_SYMTAB)
+        if raw is None:
+            return []
+        table, count, strings, _ = struct.unpack_from("<4I", raw, 8)
+        found = []
+        for number in range(count):
+            name, kind, section, _, value = struct.unpack_from("<I2BHQ", self.data, table + 16 * number)
+            # Not one for a debugger, and in a section or a number of its own.
+            if kind & 0xE0 or kind & 0x0E not in (0x0E, 0x02):
+                continue
+            begin = strings + name
+            found.append(Symbol(self.data[begin:self.data.index(b"\0", begin)].decode(), value, section,
+                                bool(kind & 1) and not kind & 0x10))
+        return found
+
+    def fixups(self):
+        """What is written into the file when it is loaded (LC_DYLD_CHAINED_FIXUPS)."""
+        raw = self.one(LC_DYLD_CHAINED_FIXUPS)
+        if raw is None:
+            return
+        data, start = self.data, struct.unpack_from("<I", raw, 8)[0]
+        _, starts, imports, names, count, form, _ = struct.unpack_from("<7I", data, start)
+        listed = []
+        for number in range(count):
+            if form == 3:
+                word, more = struct.unpack_from("<2Q", data, start + imports + 16 * number)
+                library, weak, name = word & 0xFFFF, word >> 16 & 1, word >> 32
+                library -= 0x10000 if library > 0xFFF0 else 0
+            else:
+                size = {1: 4, 2: 8}[form]
+                word = struct.unpack_from("<I", data, start + imports + size * number)[0]
+                more = struct.unpack_from("<i", data, start + imports + size * number + 4)[0] if form == 2 else 0
+                library, weak, name = word & 0xFF, word >> 8 & 1, word >> 9
+                library -= 0x100 if library > 0xF0 else 0
+            begin = start + names + name
+            listed.append((data[begin:data.index(b"\0", begin)].decode(), library, bool(weak), more))
+        starts += start
+        base = next(segment.address for segment in self.segments if segment.name == "__TEXT")
+        for number in range(struct.unpack_from("<I", data, starts)[0]):
+            offset = struct.unpack_from("<I", data, starts + 4 + 4 * number)[0]
+            if not offset:
+                continue
+            _, page, form, _, _, pages = struct.unpack_from("<I2HQIH", data, starts + offset)
+            if form not in (2, 6):
+                raise ValueError(f"chained fixups of the kind {form}")
+            segment = self.segments[number]
+            for index in range(pages):
+                at = struct.unpack_from("<H", data, starts + offset + 22 + 2 * index)[0]
+                while at != 0xFFFF:
+                    place = index * page + at
+                    word = struct.unpack_from("<Q", data, segment.offset + place)[0]
+                    if word >> 63:
+                        name, library, weak, more = listed[word & 0xFFFFFF]
+                        yield Fixup(segment.address + place, more + (word >> 24 & 0xFF), name, library, weak)
+                    else:
+                        target = (word & 0xFFFFFFFFF) + (base if form == 6 else 0)
+                        yield Fixup(segment.address + place, target | (word >> 36 & 0xFF) << 56)
+                    step = word >> 51 & 0xFFF
+                    at = at + 4 * step if step else 0xFFFF
+
     def initializers(self):
         return [section for section in self.sections if section.size and section.kind in (
             S_MOD_INIT_FUNC_POINTERS, S_INIT_FUNC_OFFSETS)]
@@ -144,6 +226,41 @@ def signed(data):
         data[where:where + len(digest)] == digest for where, digest in page_hashes(data, directory))
 
 
+def rewritten(data, commands, kind, flags):
+    """The file with other load commands, and with a signature that is of it again."""
+    file = File(data)
+    room = min(section.offset for section in file.sections if section.offset)
+    written = b"".join(commands)
+    if HEADER.size + len(written) > room:
+        raise ValueError("no room for the load commands: link with a larger -headerpad")
+    result = bytearray(data)
+    HEADER.pack_into(result, 0, MAGIC_64, file.processor, file.subtype, kind, len(commands), len(written),
+                     flags, 0)
+    result[HEADER.size:room] = written.ljust(room - HEADER.size, b"\0")
+    directory = signature(result)
+    if directory is None:
+        raise ValueError("the file is not signed")
+    # The linker says of a program that it is the main one.
+    if kind != MH_EXECUTE and struct.unpack_from(">I", result, directory + 8)[0] >= 0x20400:
+        struct.pack_into(">Q", result, directory + 80, 0)
+    for where, digest in list(page_hashes(result, directory)):
+        result[where:where + len(digest)] = digest
+    return bytes(result)
+
+
+def once(data):
+    """The file with each library in its list one time. For a library that is passed on lld writes that the
+    file needs it and that it passes it on. dyld counts both, and lld counted one: each name of a later
+    library would be looked for in another."""
+    file = File(data)
+    passed_on = set(file.named(LC_REEXPORT_DYLIB))
+    commands = [raw for command, raw in file.commands if not (
+        command == LC_LOAD_DYLIB and text(raw[struct.unpack_from("<I", raw, 8)[0]:]) in passed_on)]
+    if len(commands) == len(file.commands):
+        return data
+    return rewritten(data, commands, file.type, file.flags)
+
+
 def as_dylinker(data):
     """The dynamic linker's file of a program that lld linked."""
     program = File(data)
@@ -152,8 +269,6 @@ def as_dylinker(data):
     if program.named(*DEPENDENCIES):
         raise ValueError("the dynamic linker cannot need a library")
     start = next(segment for segment in program.segments if segment.name == "__TEXT")
-    room = min(section.offset for section in program.sections if section.offset)
-
     commands = []
     entry = None
     for command, raw in program.commands:
@@ -169,25 +284,7 @@ def as_dylinker(data):
         commands.append(raw)
     if entry is None:
         raise ValueError("the program has no start")
-    written = b"".join(commands)
-    if HEADER.size + len(written) > room:
-        raise ValueError("no room for the load commands: link with a larger -headerpad")
-
-    result = bytearray(data)
-    magic, processor, kind, _, count, _, flags, reserved = HEADER.unpack_from(data)
-    HEADER.pack_into(result, 0, magic, processor, kind, MH_DYLINKER, count, len(written),
-                     flags & ~MH_PIE, reserved)
-    result[HEADER.size:room] = written.ljust(room - HEADER.size, b"\0")
-
-    directory = signature(result)
-    if directory is None:
-        raise ValueError("the program is not signed")
-    # The linker says of a program that it is the main one.
-    if struct.unpack_from(">I", result, directory + 8)[0] >= 0x20400:
-        struct.pack_into(">Q", result, directory + 80, 0)
-    for where, digest in list(page_hashes(result, directory)):
-        result[where:where + len(digest)] = digest
-    return bytes(result)
+    return rewritten(data, commands, MH_DYLINKER, program.flags & ~MH_PIE)
 
 
 def to_dylinker(program, target):
