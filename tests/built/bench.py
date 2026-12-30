@@ -42,7 +42,7 @@ SHARED = {
     "x86_64": (0x7FFF_FFE0_0000, 0x1000, {
         # MMX to SSE4.2, 64-byte lines.
         0x10: ("Q", 0x72F), 0x1E: ("H", 14), 0x20: ("I", 0x72F), 0x22: ("B", 1), 0x26: ("H", 64),
-        0x34: ("3B", 1, 1, 1), 0x38: ("Q", 1 << 33), 0x4D: ("B", 12), 0x58: ("I", 1 << 31), 0x68: ("I", 1)}),
+        0x34: ("3B", 1, 1, 1), 0x38: ("Q", 1 << 33), 0x4D: ("2B", 12, 12), 0x58: ("I", 1 << 31), 0x68: ("I", 1)}),
     "arm64": (0xF_FFFF_4000, 0xC000, {
         0x25: ("B", 14), 0x37: ("B", 14),
         0x8022: ("B", 1), 0x8025: ("B", 14), 0x8026: ("H", 64), 0x8034: ("4B", 1, 1, 1, 14),
@@ -192,6 +192,8 @@ class Bench:
             struct.pack_into(f"<{form}", page, at, *values)
         plan.append(f"map {where:x} {size:x} {len(data):x}")
         data += page
+        plan += [f"says {symbol.address + image.base:x}" for image in self.order for symbol in image.symbols
+                 if symbol.name == "_gCRAnnotations"]
         # libSystem starts first, as dyld does it, and with it its members and libobjc.
         system = "/usr/lib/libSystem.B.dylib"
         for image in sorted(self.order, key=lambda one: one.install != system):

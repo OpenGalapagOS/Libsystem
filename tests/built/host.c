@@ -38,6 +38,10 @@ static void set_thread(unsigned long at) { theirs = at; }
 #define LEAVE() __asm__ volatile("msr tpidr_el0, %0" : : "r"(theirs))
 #endif
 
+// What each library says of why it stops (its crash annotations).
+static unsigned long *said[64];
+static int sayers;
+
 static void end(ucontext_t *context, const char *form, ...)
 {
 	char text[4096];
@@ -47,6 +51,12 @@ static void end(ucontext_t *context, const char *form, ...)
 	int size = vsnprintf(text, sizeof(text) - 512, form, list);
 	va_end(list);
 	size += snprintf(text + size, sizeof(text) - size, "\n  at <%lx>\n", (unsigned long)PC(context));
+	for (int one = 0; one < sayers; one++) {
+		if (said[one][1] != 0) {
+			size += snprintf(text + size, sizeof(text) - size, "  it says: %s (%lx)\n", (char *)said[one][1],
+			    said[one][7]);
+		}
+	}
 	// Who called, as far as the frames say.
 	unsigned long *frame = (unsigned long *)FRAME(context);
 	for (int count = 0; count < 12 && (unsigned long)frame > 0x1000 && !((unsigned long)frame & 7); count++) {
@@ -75,7 +85,7 @@ static long memory(unsigned long at, unsigned long size, unsigned long mask, int
 {
 	unsigned long whole = (size + 0x3FFF) & ~0x3FFFul;
 	if (fixed) {
-		return (long)mmap((void *)at, whole, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+		return (long)mmap((void *)at, whole, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
 	}
 	mask |= 0x3FFF;
 	unsigned long more = whole + mask + 1;
@@ -98,11 +108,65 @@ static const struct {
 	{"hw.ncpu", 1, 4}, {"hw.pagesize", 0x4000, 8},
 };
 
+// Writes the reply to a message over it. A reply has after its header 8 bytes of the kind of numbers, 0 for
+// no error, and then what was asked for.
+static int message(int number, unsigned *m)
+{
+	unsigned asked = m[8];
+	int port = number == 206 || number == 3418;
+
+	if (number == 200 && asked == 5) { // host_info(HOST_PRIORITY_INFO)
+		static const unsigned priorities[] = {80, 80, 64, 31, 0, 0, 0, 127};
+		m[8] = 0;
+		m[9] = 8;
+		memcpy(m + 10, priorities, sizeof(priorities));
+		m[1] = 40 + sizeof(priorities);
+	} else if (number == 4811) { // mach_vm_map of no object
+		struct __attribute__((packed)) {
+			unsigned long at, size, mask;
+			int flags;
+			long offset;
+			int copy, protection;
+		} *map = (void *)(m + 12);
+		long at = memory(map->at, map->size, map->mask, !(map->flags & 1));
+		mprotect((void *)at, map->size, map->protection);
+		m[8] = 0;
+		memcpy(m + 9, &at, 8);
+		m[1] = 44;
+	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, _synchronize: nothing interrupts the one thread
+		m[8] = 0;
+		m[1] = 36;
+	} else if (number == 4822) { // mach_vm_deferred_reclamation_buffer_allocate(length, longest)
+		long at = memory(0, 256 + 16ul * m[9], 0, 0);
+		m[8] = 0;
+		memcpy(m + 9, &at, 8);
+		// When the kernel next wants to know what can be taken back: never.
+		m[11] = 0xFFFFFFFF;
+		m[12] = 0x7FFFFFFF;
+		m[1] = 52;
+	} else if (port) { // host_get_clock_service and semaphore_create, which answer with a port
+		m[1] = 40;
+		m[6] = 1;
+		m[7] = 0x603;
+		m[9] = 17 << 16;
+	} else {
+		return 0;
+	}
+	m[0] = port ? 0x80001200 : 0x1200;
+	m[2] = 0;
+	m[5] = number + 100;
+	return 1;
+}
+
 static long answer(ucontext_t *context, enum kind kind, int number, unsigned long *a, int *error)
 {
 	struct timespec now;
 
 	*error = 0;
+	if (getenv("BENCH_ASKS")) {
+		fprintf(stderr, "%s %d (%lx, %lx, %lx, %lx, %lx, %lx)\n", kinds[kind], number, a[0], a[1], a[2], a[3],
+		    a[4], a[5]);
+	}
 	switch (kind << 16 | number) {
 	case UNIX << 16 | 4: // write
 	case UNIX << 16 | 397: // the same, of a function that cannot be cancelled
@@ -120,6 +184,48 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case MACHINE << 16 | 3: // and x86_64's
 		set_thread(a[0]);
 		return 0;
+	case MACH << 16 | 26: // mach_reply_port
+	case MACH << 16 | 29: // host_self
+		return number == 26 ? 0x303 : 0x403;
+	case MACH << 16 | 18: // mach_port_deallocate
+		return 0;
+	case MACH << 16 | 47: // mach_msg2: a message, of which the number is in the fifth argument
+		if (message((int)(a[4] >> 32), (unsigned *)a[0])) {
+			return 0;
+		}
+		end(context, "it sends the message %d", (int)(a[4] >> 32));
+		break;
+	case MACH << 16 | 89: // mach_timebase_info: a unit of time is a nanosecond
+		((unsigned *)a[0])[0] = ((unsigned *)a[0])[1] = 1;
+		return 0;
+	case MACH << 16 | 24: // mach_port_construct(task, options, context, name)
+		*(unsigned *)a[3] = 0x503;
+		return 0;
+	case UNIX << 16 | 20: // getpid
+		return 100;
+	case UNIX << 16 | 327: // issetugid
+		return 0;
+	case UNIX << 16 | 372: // thread_selfid
+		return 1;
+	case UNIX << 16 | 366: // bsdthread_register: what the kernel can do, of which nothing is needed
+		return 0;
+	case UNIX << 16 | 500: // getentropy: always the same, so that a run can be repeated
+		memset((void *)a[0], 0x5A, a[1]);
+		return 0;
+	case UNIX << 16 | 515: // ulock_wait and ulock_wake: there is one thread
+	case UNIX << 16 | 516:
+	case UNIX << 16 | 75: // madvise
+		return 0;
+	case UNIX << 16 | 54: // ioctl: nothing is a terminal (ENOTTY)
+		*error = 1;
+		return 25;
+	case UNIX << 16 | 169: // csops: no code signing state
+		memset((void *)a[2], 0, a[3]);
+		return 0;
+	case UNIX << 16 | 74: // mprotect
+		return mprotect((void *)a[0], a[1], a[2]);
+	case UNIX << 16 | 73: // munmap
+		return munmap((void *)a[0], a[1]);
 	case MACH << 16 | 10: // mach_vm_allocate(task, address, size, flags)
 		*(unsigned long *)a[1] = memory(*(unsigned long *)a[1], a[2], 0, !(a[3] & 1));
 		return 0;
@@ -127,6 +233,7 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return munmap((void *)a[1], a[2]) ? 1 : 0;
 	case MACH << 16 | 15: // mach_vm_map(task, address, size, mask, flags, protection)
 		*(unsigned long *)a[1] = memory(*(unsigned long *)a[1], a[2], a[3], !(a[4] & 1));
+		mprotect(*(void **)a[1], a[2], a[5]);
 		return 0;
 	case UNIX << 16 | 274: // sysctlbyname(name, its length, where to, its size, ...)
 		for (unsigned long one = 0; one < sizeof(numbers) / sizeof(numbers[0]); one++) {
@@ -198,16 +305,27 @@ static void stopped(int signal, siginfo_t *info, void *given)
 int main(int count, char **given)
 {
 	static char stack[1 << 16], stack_at[64];
-	static unsigned long first[1024];
+	static unsigned long first[4096] __attribute__((aligned(4096)));
 	const char *environment[] = {NULL};
 	const char *apple[] = {"executable_path=/test", "stack_guard=0x1122334455667700", "ptr_munge=0x55667788",
-	    "malloc_entropy=0x0123456789abcdef,0xfedcba9876543210", stack_at, "th_port=0x103", NULL};
+	    "malloc_entropy=0x0123456789abcdef,0xfedcba9876543210", "th_port=0x103", stack_at, NULL};
+	// They are wiped once they were read.
+	for (int one = 0; apple[one] != NULL && apple[one] != stack_at; one++) {
+		apple[one] = strdup(apple[one]);
+	}
 	char *arguments[] = {"test", NULL};
+	// Where a program has its argc, argv, environ and name, after its header.
+	static const char **environ_at, *name = "test";
+	static char **arguments_at;
+	void *variables[] = {NULL, &count, &arguments_at, &environ_at, &name};
 	unsigned long at, size, offset;
 	char what[16];
 	FILE *plan = fopen(given[1], "r");
 	int file = open(given[2], O_RDONLY), result = 98;
 
+	count = 1;
+	arguments_at = arguments;
+	environ_at = environment;
 	setvbuf(stdout, NULL, _IONBF, 0);
 #if !defined(__x86_64__)
 	__asm__("mrs %0, tpidr_el0" : "=r"(own));
@@ -220,8 +338,10 @@ int main(int count, char **given)
 	for (int one = 0; one < 5; one++) {
 		sigaction(signals[one], &action, NULL);
 	}
-	// A thread's place before libpthread has given it one.
-	set_thread((unsigned long)first);
+	// dyld makes the thread before libpthread is there: its numbers begin 224 bytes into it, with where
+	// it is.
+	first[28] = (unsigned long)first;
+	set_thread((unsigned long)(first + 28));
 	while (fscanf(plan, "%15s %lx", what, &at) == 2) {
 		if (!strcmp(what, "map")) {
 			if (fscanf(plan, "%lx %lx", &size, &offset) != 2 ||
@@ -232,9 +352,13 @@ int main(int count, char **given)
 			}
 			continue;
 		}
+		if (!strcmp(what, "says")) {
+			said[sayers++] = (unsigned long *)at;
+			continue;
+		}
 		int (*function)(int, char **, const char **, const char **, void *) = (void *)at;
 		LEAVE();
-		result = function(1, arguments, environment, apple, NULL);
+		result = function(1, arguments, environment, apple, variables);
 		ENTER();
 	}
 	return result;

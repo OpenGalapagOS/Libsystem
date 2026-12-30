@@ -15,6 +15,7 @@ struct {
 	char path[56];
 } bench_images[16] = {{(void *)-1}};
 
+const char *__progname = "test";
 void _dyld_initializer(void) {}
 dyld_platform_t dyld_get_active_platform(void) { return PLATFORM_MACOS; }
 bool dyld_program_sdk_at_least(dyld_build_version_t version) { return true; }
@@ -33,6 +34,12 @@ const char *_dyld_get_objc_selector(const char *name) { return NULL; }
 void _dyld_for_each_objc_class(const char *name, void (^each)(void *, bool, bool *)) {}
 void _dyld_for_each_objc_protocol(const char *name, void (^each)(void *, bool, bool *)) {}
 uint32_t _dyld_objc_class_count(void) { return 0; }
+// Each library was linked for the address 0.
+intptr_t _dyld_get_image_slide(const struct mach_header *header) { return (intptr_t)header; }
+const struct mach_header *_dyld_get_image_header(uint32_t index) { return (void *)bench_images[index].header; }
+bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) { return false; }
+extern const struct mach_header _mh_dylib_header;
+const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_header; }
 void *dlopen(const char *path, int mode) { return NULL; }
 void *dlsym(void *handle, const char *name) { return NULL; }
 char *dlerror(void) { return "nothing is loaded here"; }
