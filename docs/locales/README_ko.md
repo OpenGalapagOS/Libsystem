@@ -19,7 +19,7 @@ Apple의 소스는 이 레포에 없습니다. [GalapagOS](https://github.com/Op
 
 ## 상태
 
-x86_64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어지고, 없는 기호가 없으며, `tools/check.py` 의
+x86_64용과 arm64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어지고, 없는 기호가 없으며, `tools/check.py` 의
 검사를 통과합니다(2026-12-30, Ubuntu 24.04, LLVM 20.1.2). 지은 파일을 실행해 본 적은 없습니다. 이 코드가 온
 [DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything)의 커널이 프로그램을 돌릴 수 있어야
 합니다.
@@ -27,7 +27,7 @@ x86_64용으로 끝까지 지어집니다. 라이브러리가 모두 만들어�
 ## 짓는 법
 
 ```sh
-uv run --no-project python build.py check
+uv run --no-project python build.py check    # LIBSYSTEM_PROCESSORS=arm64면 그것만 짓습니다
 bash scripts/test.sh                        # 네트워크 없이 도는 시험입니다
 ```
 
@@ -35,7 +35,7 @@ x86_64 Linux에 [uv](https://docs.astral.sh/uv/), git, clang과 lld와 LLVM 20, 
 flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 ARM용 Linux C 컴파일러
 (`gcc-aarch64-linux-gnu`)와 `qemu-aarch64`(`qemu-user`)도 필요합니다. 단계마다 하는 일과 파일이 놓이는 자리는
 `build.py` 의 첫머리에 있습니다. 라이브러리 하나가 실패해도 나머지는 계속 짓고, 컴파일되지 않은 파일과
-없는 기호는 `out/summary.txt` 에 모두 적습니다.
+없는 기호는 프로세서마다의 폴더에 있는 `out/summary.txt` 에 모두 적습니다.
 
 | 자리 | 하는 일 |
 |---|---|
@@ -49,6 +49,9 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 A
 
 ## macOS와 다른 점
 
+- **ARM:** 파일은 arm64이고, macOS의 것은 포인터에 서명하는 arm64e입니다. Apple이 만들지 않은 ARM 프로세서에서도
+  돌도록 ARMv8.2까지만 씁니다. `fenv_t` 의 모양은 LLVM이 macOS용으로 쓰는 것을 따랐습니다. Apple이 공개한 Libm에는
+  없습니다.
 - **암호:** `libcorecrypto` 에는 libSystem과 dyld가 부르는 해시(SHA-1과 SHA-2)와 난수가 있습니다. 해시는
   C로 쓴 OpenSSL의 코드이고, 프로세서의 해시 명령은 쓰지 않습니다. 대칭 암호와 `CommonCrypto` 는 아직
   없습니다.

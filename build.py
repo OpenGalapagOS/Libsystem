@@ -7,11 +7,13 @@
     build.py check      also what is checked of the files (tools/check.py), and the tests that need the
                         sources (tests/sourced/)
 
-It needs an x86_64 Linux with the programs in NEEDED and CHECKING below and clang, lld and LLVM 20. The files are
-in <work>/root, the licences that go wherever they go in <work>/out/licences, and what failed in
-<work>/out/summary.txt. A library that fails does not stop the others.
+It needs an x86_64 Linux with the programs in NEEDED and CHECKING below and clang, lld and LLVM 20. Each
+processor has a folder of its own, <work>/x86_64 and <work>/arm64: the files are in root/, and what
+failed is in out/summary.txt. The licences that go wherever the files go are in <work>/licences. A
+library that fails does not stop the others.
 
 LIBSYSTEM_WORK        the folder for everything that is fetched and built, by default .scratch/work
+LIBSYSTEM_PROCESSORS  the processors to build for, by default all: "x86_64 arm64"
 LIBSYSTEM_JOBS        compilers at once, by default one for each processor
 LIBSYSTEM_LLVM        the folder of clang and LLVM's programs, by default clang-20's
 LIBSYSTEM_GALAPAGOS   a checkout of GalapagOS to take the sources of, by default the commit in
@@ -37,6 +39,7 @@ import host  # noqa: E402
 import licences  # noqa: E402
 from libraries import Libraries  # noqa: E402
 import pins  # noqa: E402
+from processors import PROCESSORS  # noqa: E402
 
 STAGES = ("fetch", "headers", "build", "check")
 NEEDED = "cc awk bison flex m4 patch perl rpcgen unifdef".split()
@@ -86,15 +89,38 @@ def sourced(work):
     return wrong
 
 
-def finish(builder, wrong):
+def build(processor, work, pinned, llvm, jobs, stage):
+    """Everything for one processor. Whether nothing failed, and what is wrong with the files."""
+    folder = work / processor.name
+    for name in ("out", "obj"):
+        shutil.rmtree(folder / name, ignore_errors=True)
+        (folder / name).mkdir(parents=True)
+    builder = Builder(HERE, work / "src", folder, processor, pinned["macos_version"], llvm, jobs)
+    headers = Headers(HERE, builder.src, builder.sdk, work / "host", processor, llvm, jobs)
+    for step, what in headers.make():
+        builder.log("headers", f"### {step}\n{what}\n")
+        builder.fail("headers", step, what)
+    wrong = []
     text = builder.summary()
-    if wrong is not None:
-        text += "\n" + ("the files are as they should be\n" if not wrong else
-                        f"{len(wrong)} things are wrong with the files:\n"
-                        + "".join(f"  {line}\n" for line in wrong))
+    if stage != "headers":
+        libraries = Libraries(builder, pinned, work / "host")
+        libraries.make()
+        text = builder.summary()
+    if stage == "check":
+        try:
+            wrong = Check(builder, libraries.members).make()
+        except Exception:  # noqa: BLE001: the summary of the build is still written
+            wrong = [traceback.format_exc()]
+        text += "\n" + told(wrong, "the files")
     (builder.out / "summary.txt").write_text(text)
-    print(text)
-    return 1 if builder.failures or wrong else 0
+    print(f"{processor.name}\n\n{text}", flush=True)
+    return not builder.failures and not wrong
+
+
+def told(wrong, what):
+    if not wrong:
+        return f"{what} are as they should be\n"
+    return f"{len(wrong)} things are wrong with {what}:\n" + "".join(f"  {line}\n" for line in wrong)
 
 
 def main():
@@ -104,6 +130,10 @@ def main():
         return 2
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         print("this is built on Linux on x86_64", file=sys.stderr)
+        return 2
+    wanted = (os.environ.get("LIBSYSTEM_PROCESSORS") or " ".join(PROCESSORS)).split()
+    if unknown := [name for name in wanted if name not in PROCESSORS]:
+        print("not a processor this is built for:", *unknown, file=sys.stderr)
         return 2
     work = pathlib.Path(os.environ.get("LIBSYSTEM_WORK") or HERE / ".scratch/work").resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -124,30 +154,21 @@ def main():
     if missing:
         print("not found:", *missing, file=sys.stderr)
         return 2
-    shutil.rmtree(work / "out", ignore_errors=True)
-    shutil.rmtree(work / "obj", ignore_errors=True)
-    (work / "obj").mkdir()
     host.make(work / "src", work / "host", pinned)
-    builder = Builder(HERE, work, pinned["macos_version"], llvm, jobs)
-    for step, what in Headers(HERE, work / "src", work / "sdk", work / "host", llvm, jobs).make():
-        builder.log("headers", f"### {step}\n{what}\n")
-        builder.fail("headers", step, what)
-    if stage == "headers":
-        return finish(builder, None)
-
-    libraries = Libraries(builder, pinned, work / "host")
-    libraries.make()
-    # Whoever is given the files is given these.
-    for name in licences.write(work / "src", pinned, builder.out / "licences"):
-        builder.fail("licences", name, "error: neither the source nor a file of it names a licence")
-    wrong = None
+    # Every one is built, also after one that failed.
+    good = [build(PROCESSORS[name], work, pinned, llvm, jobs, stage) for name in wanted]
+    wrong = []
+    if stage != "headers":
+        # Whoever is given the files is given these.
+        shutil.rmtree(work / "licences", ignore_errors=True)
+        wrong = [f"{name}: neither the source nor a file of it names a licence"
+                 for name in licences.write(work / "src", pinned, work / "licences")]
+        print(told(wrong, "the licences"), end="")
     if stage == "check":
-        try:
-            wrong = Check(builder, libraries.members).make()
-        except Exception:  # noqa: BLE001: the summary of the build is still written
-            wrong = [traceback.format_exc()]
-        wrong += sourced(work)
-    return finish(builder, wrong)
+        failed = sourced(work)
+        print(told(failed, "the tests with the sources"), end="")
+        wrong += failed
+    return 0 if all(good) and not wrong else 1
 
 
 if __name__ == "__main__":

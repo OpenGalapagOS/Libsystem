@@ -23,5 +23,19 @@ class LayoutVersion(unittest.TestCase):
                             libraries.layout_version([self.record("/a", 16)], ["/a"]))
 
 
+class Doubles(unittest.TestCase):
+    def test_o_fr6_each_long_double_function_is_the_double_one_under_another_name(self):
+        names = {"sin", "sinf", "sinl", "ldexp", "ldexpl", "scalbn", "lgamma_r", "lgammal_r", "nexttoward",
+                 "nextafter", "ceil", "ceill"}
+        self.assertEqual(dict((other, name) for name, other in libraries.doubles(names)), {
+            "sinl": "sin", "ldexp": "scalbn", "ldexpl": "scalbn", "lgammal_r": "lgamma_r",
+            "nexttoward": "nextafter", "ceill": "ceil"})
+
+    def test_o_fr6_what_only_ends_in_an_l_is_left_alone(self):
+        # openlibm has the last two itself.
+        names = {"ceil", "__fpclassifyl", "__fpclassify", "fdim", "fdiml", "scalbln", "scalblnl"}
+        self.assertEqual(list(libraries.doubles(names)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

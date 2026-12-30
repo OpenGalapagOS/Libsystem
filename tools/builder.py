@@ -30,15 +30,16 @@ class Failure:
 
 
 class Builder:
-    def __init__(self, here, work, macos, llvm, jobs):
+    def __init__(self, here, src, folder, processor, macos, llvm, jobs):
+        """Everything that is made is in `folder`, which is one processor's alone."""
         self.here = here
-        self.work = work
-        self.src = work / "src"
-        self.obj = work / "obj"
-        self.out = work / "out"
-        self.sdk = work / "sdk"
-        self.root = work / "root"
-        self.first = work / "first"
+        self.src = src
+        self.processor = processor
+        self.obj = folder / "obj"
+        self.out = folder / "out"
+        self.sdk = folder / "sdk"
+        self.root = folder / "root"
+        self.first = folder / "first"
         self.macos = macos
         self.llvm = pathlib.Path(llvm)
         self.jobs = jobs
@@ -54,7 +55,8 @@ class Builder:
         return str(self.llvm / name)
 
     def target(self):
-        return [f"--target=x86_64-apple-macos{self.macos}", "-isysroot", str(self.sdk)]
+        return [f"--target={self.processor.name}-apple-macos{self.macos}", *self.processor.flags,
+                "-isysroot", str(self.sdk)]
 
     def compiler(self, source):
         """The compiler, and what every file of this kind is compiled with."""
@@ -133,7 +135,7 @@ class Builder:
         objects = [job[2] for job, good in zip(jobs, done) if good]
         before = self.compiled.get(library, (0, 0))
         self.compiled[library] = (before[0] + len(objects), before[1] + len(jobs))
-        print(f"{library}: {len(objects)} of {len(jobs)} files compiled", flush=True)
+        print(f"{self.processor.name} {library}: {len(objects)} of {len(jobs)} files compiled", flush=True)
         return objects
 
     def archive(self, library, objects, path):

@@ -11,10 +11,11 @@ import re
 import subprocess
 
 import macho
-from libraries import NOT_MADE, SYSTEM
+from libraries import NOT_MADE, SYSTEM, declared
 
 LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
 ABOVE = ["/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libobjc.A.dylib"]
+PROCESSOR = {"x86_64": macho.X86_64, "arm64": macho.ARM64}
 # Only these run something of their own when they are loaded. libSystem's members are started by
 # libSystem, in its order. libobjc is started by libdispatch, and ends the program when it finds
 # that a compiler gave it a static initializer.
@@ -28,7 +29,7 @@ NEEDED = {
     f"{SYSTEM}/libsystem_pthread.dylib": "_pthread_create _pthread_mutex_lock ___pthread_init",
     f"{SYSTEM}/libsystem_malloc.dylib": "_malloc _free _malloc_zone_malloc ___malloc_init",
     f"{SYSTEM}/libsystem_c.dylib":
-        "_printf _fopen _nanosleep$NOCANCEL _opendir$INODE64 _regcomp "
+        "_printf _fopen _nanosleep$NOCANCEL _opendir _regcomp "
         "__libc_initializer _realpath$DARWIN_EXTSN",
     f"{SYSTEM}/libdyld.dylib": "_dlopen _dlsym _dladdr __dyld_initializer __tlv_bootstrap",
     f"{SYSTEM}/libdispatch.dylib": "_dispatch_async _dispatch_main _libdispatch_init",
@@ -41,6 +42,8 @@ NEEDED = {
         "_objc_msgSend _objc_retain _objc_release __objc_init _OBJC_CLASS_$_NSObject",
     "/usr/lib/libc++abi.dylib": "___cxa_throw __Znwm",
 }
+# Where a program for macOS before 10.5 finds the older function under the plain name, today's has another.
+BESIDE_10_5 = {f"{SYSTEM}/libsystem_c.dylib": "_opendir$INODE64"}
 
 
 class Check:
@@ -77,6 +80,8 @@ class Check:
         return self.exported[install]
 
     def common(self, name, file, data):
+        if file.processor != PROCESSOR[self.b.processor.name]:
+            self.say(name, f"is not for {self.b.processor.name}")
         if not macho.signed(data):
             self.say(name, "its signature is not of its pages")
         if file.named(macho.LC_RPATH):
@@ -103,7 +108,10 @@ class Check:
             self.say(install, f"is of type {file.type}, not a library")
         if file.named(macho.LC_ID_DYLIB) != [install]:
             self.say(install, f"is called {file.named(macho.LC_ID_DYLIB)}")
-        missing = set(NEEDED.get(install, "").split()) - self.exports(install)
+        needed = set(NEEDED.get(install, "").split())
+        if self.b.processor.before_10_5:
+            needed |= set(BESIDE_10_5.get(install, "").split())
+        missing = needed - self.exports(install)
         if missing:
             self.say(install, f"does not have {' '.join(sorted(missing))}")
 
@@ -132,17 +140,12 @@ class Check:
 
     def math(self):
         """Every function the headers of <math.h> declare for a program is in libSystem."""
-        declared = set()
-        for header in ("math.h", "fenv.h", "complex.h"):
-            text = (self.b.sdk / "usr/include" / header).read_text(errors="replace")
-            text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
-            declared |= {f"_{name}" for name in re.findall(
-                r"^\s*extern\s[^;{}()]*?\b(\w+)\s*\(", text, flags=re.M)}
-        missing = declared - self.exports(f"{SYSTEM}/libsystem_m.dylib") - self.exports(LIBSYSTEM)
+        names = {f"_{name}" for name in declared(self.b.sdk)}
+        missing = names - self.exports(f"{SYSTEM}/libsystem_m.dylib") - self.exports(LIBSYSTEM)
         if missing:
             self.say("libsystem_m", f"does not have {' '.join(sorted(missing))}")
-        if len(declared) < 200:
-            self.say("libsystem_m", f"only {len(declared)} functions were found in the headers")
+        if len(names) < 200:
+            self.say("libsystem_m", f"only {len(names)} functions were found in the headers")
 
     def dyld(self):
         path = self.root / "usr/lib/dyld"
