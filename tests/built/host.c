@@ -287,6 +287,37 @@ static int files(int number, unsigned long *a, long *got)
 	case 58: // readlink
 		*got = readlink(place(a[0], room), (void *)a[1], a[2]);
 		return 1;
+	case 57: // symlink
+		*got = symlink((const char *)a[0], place(a[1], room));
+		return 1;
+	case 9: // link
+		*got = link(place(a[0], room), place(a[1], other));
+		return 1;
+	case 15: // chmod
+		*got = chmod(place(a[0], room), (unsigned)a[1]);
+		return 1;
+	case 124: // fchmod
+		*got = fchmod((int)a[0], (unsigned)a[1]);
+		return 1;
+	case 201: // ftruncate
+		*got = ftruncate((int)a[0], (long)a[1]);
+		return 1;
+	case 95: // fsync
+		*got = fsync((int)a[0]);
+		return 1;
+	case 92: // fcntl(file, F_GETPATH, where to)
+	case 406:
+		if (a[1] == 50) {
+			snprintf(room, sizeof(room), "/proc/self/fd/%d", (int)a[0]);
+			*got = readlink(room, other, sizeof(other) - 1);
+			if (*got >= 0) {
+				other[*got] = 0;
+				strcpy((char *)a[2], other + strlen(getenv("BENCH_FILES")));
+				*got = 0;
+			}
+			return 1;
+		}
+		break;
 	case 10: // unlink
 		*got = unlink(place(a[0], room));
 		return 1;
