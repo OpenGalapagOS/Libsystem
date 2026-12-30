@@ -1,4 +1,4 @@
 # The commit of GalapagOS whose systems/versions.toml pins every source this repository builds from.
 # To take other versions, change them there and then the commit here. Read by build.py.
 galapagos_url=https://github.com/OpenGalapagOS/GalapagOS
-galapagos_revision=a6317009e0df3560ea6ee6b1f408580624050345
+galapagos_revision=3abb01b4c6e55ed34f2b3f1472d41242c2fb6901

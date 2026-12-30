@@ -55,8 +55,9 @@ def fetch(work, galapagos):
     mark.unlink(missing_ok=True)
     shutil.rmtree(work / "src", ignore_errors=True)
     script = [sys.executable, str(galapagos / "scripts/sources.py")]
-    subprocess.run([*script, "fetch", *pins.SOURCES], check=True)
-    subprocess.run([*script, "prepare", *pins.SOURCES, "--into", str(work / "src"),
+    kept = ["--sources", str(work / "sources")]
+    subprocess.run([*script, "fetch", *pins.SOURCES, *kept], check=True)
+    subprocess.run([*script, "prepare", *pins.SOURCES, *kept, "--into", str(work / "src"),
                     "--patches", str(HERE / "patches")], check=True)
     mark.write_text(state.hexdigest())
 
