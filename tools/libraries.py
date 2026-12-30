@@ -630,7 +630,9 @@ class Libraries:
         objects = self.b.compile("dispatch", units, [
             *flags, "-I", str(messages), *includes(root, ". src src/firehose private"),
             *PRIVATE])
+        # Each class has the functions of its objects right behind it, and this list puts them there.
         self.member("dispatch", objects, self.crash,
+                    f"-Wl,-order_file,{root / 'xcodeconfig/libdispatch.order'}",
                     *aliases(root / "xcodeconfig/libdispatch.aliases", "_"),
                     version=self.pins["libdispatch_version"])
 
