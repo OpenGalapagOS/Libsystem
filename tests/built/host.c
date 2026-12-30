@@ -81,22 +81,28 @@ static void end(ucontext_t *context, const char *form, ...)
 	_exit(99);
 }
 
+// Memory from low addresses upward, as macOS gives it: libmalloc keeps some in 32 bits. What is given back
+// is not given again.
 static long memory(unsigned long at, unsigned long size, unsigned long mask, int fixed)
 {
-	unsigned long whole = (size + 0x3FFF) & ~0x3FFFul;
+	static unsigned long next = 0x2000000000;
+	const int both = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+	unsigned long whole = (size + 0x3FFF) & ~0x3FFFul, got;
+
 	if (fixed) {
-		return (long)mmap((void *)at, whole, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+		return (long)mmap((void *)at, whole, both, flags | MAP_FIXED, -1, 0);
 	}
 	mask |= 0x3FFF;
-	unsigned long more = whole + mask + 1;
-	unsigned long got = (unsigned long)mmap((void *)at, more, PROT_READ | PROT_WRITE,
-	    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-	unsigned long place = (got + mask) & ~mask;
-	if (place > got) {
-		munmap((void *)got, place - got);
+	// An address that is only wished for, and what is after it.
+	for (at = (at + mask) & ~mask; at != 0 && at < 0x1000000000; at += whole > mask ? (whole + mask) & ~mask : mask + 1) {
+		got = (unsigned long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
+		if (got == at) {
+			return at;
+		}
 	}
-	munmap((void *)(place + whole), got + more - place - whole);
-	return place;
+	at = (next + mask) & ~mask;
+	next = at + whole + 0x4000;
+	return (long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
 }
 
 // Numbers sysctlbyname(3) is asked for.

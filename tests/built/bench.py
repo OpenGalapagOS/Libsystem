@@ -45,7 +45,7 @@ SHARED = {
         0x34: ("3B", 1, 1, 1), 0x38: ("Q", 1 << 33), 0x4D: ("2B", 12, 12), 0x58: ("I", 1 << 31), 0x68: ("I", 1)}),
     "arm64": (0xF_FFFF_4000, 0xC000, {
         0x25: ("B", 14), 0x37: ("B", 14),
-        0x8022: ("B", 1), 0x8025: ("B", 14), 0x8026: ("H", 64), 0x8034: ("4B", 1, 1, 1, 14),
+        0x8022: ("B", 1), 0x8025: ("B", 14), 0x8026: ("H", 64), 0x802F: ("B", 1), 0x8034: ("4B", 1, 1, 1, 14),
         0x8038: ("Q", 1 << 33)}),
 }
 
@@ -164,6 +164,9 @@ class Bench:
             elif word & 0xFFFFFFE0 == 0xD53BD060:
                 # Linux gives a program no TPIDRRO_EL0 to set, and host.c changes the other one.
                 words[at] = word & 0x1F | 0xD53BD040
+            elif word & 0xFFFFFFE0 == 0xD53BD040:
+                # Which, as macOS has it, holds the number of the processor: 0.
+                words[at] = word & 0x1F | 0xD2800000
         words.release()
 
     def host(self):
