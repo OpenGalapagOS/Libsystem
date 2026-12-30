@@ -22,7 +22,7 @@ Apple's sources are not in this repository. They are fetched at the versions tha
 
 ## Status
 
-The build is for x86_64 and finishes: every library is made, no name is missing, and what
+The build is for x86_64 and arm64 and finishes for both: every library is made, no name is missing, and what
 `tools/check.py` looks at is as it should be (2026-12-30, Ubuntu 24.04, LLVM 20.1.2). None of the files
 has been started. That waits for the kernel of
 [DSX](https://github.com/thisisthepy/desktop-subsystem-for-everything), where this code comes from, to
@@ -31,7 +31,7 @@ run programs.
 ## Building
 
 ```sh
-uv run --no-project python build.py check
+uv run --no-project python build.py check    # LIBSYSTEM_PROCESSORS=arm64 builds for that one alone
 bash scripts/test.sh                        # the tests, without a network
 ```
 
@@ -39,7 +39,7 @@ It needs an x86_64 Linux with [uv](https://docs.astral.sh/uv/), git, clang, lld 
 compiler for Linux, bison, flex, m4, unifdef, perl, awk, patch and rpcgen. `check` also needs a C
 compiler for Linux on ARM (`gcc-aarch64-linux-gnu`) and `qemu-aarch64` (`qemu-user`). The first lines of
 `build.py` say what each stage does and where the files go. A library that fails does not stop the
-others: `out/summary.txt` names every file that did not compile and every name that is missing.
+others: `out/summary.txt` in each processor's folder names every file that did not compile and every name that is missing.
 
 | Path | What it is |
 |---|---|
@@ -49,10 +49,11 @@ others: `out/summary.txt` names every file that did not compile and every name t
 | `include/`, `lib/` | our own headers and small libraries, for what Apple does not publish |
 | `tools/host.py` | makes mig and the availability headers, which Apple's build takes from its computer |
 | `tools/headers.py` | makes the headers programs are compiled against, as the projects' own scripts do |
+| `tools/processors.py` | the processors, and what of the sources is for one of them alone |
 | `tools/libraries.py` | the files and the settings of each library. The files are read from each project's own Xcode project, so a new version brings its own |
 | `tools/macho.py` | makes dyld's kind of file of a linked program, which lld cannot |
 | `tools/check.py` | checks the finished files without starting them |
-| `tools/licences.py` | writes the licences of every source into `out/licences`. They go wherever the files go |
+| `tools/licences.py` | writes the licences of every source into `licences/`. They go wherever the files go |
 | `undefined.txt` | the names a library is linked with although nothing defines them |
 | `hello/` | the first program |
 
@@ -76,6 +77,9 @@ reason.
 
 ## What differs from macOS
 
+- **ARM:** the files are arm64, and macOS's own are arm64e, whose pointers are signed. They ask for ARMv8.2,
+  so that they also run on ARM processors that are not Apple's. The type `fenv_t` is the one LLVM's
+  libc uses on macOS: Apple's published Libm has none for 64-bit ARM.
 - **Cryptography:** `libcorecrypto` has the digests SHA-1 and SHA-2 and random numbers, which is what
   libSystem and dyld call. The digests are OpenSSL's code in C, without the processor's own
   instructions. The ciphers and `CommonCrypto` are not there yet.
