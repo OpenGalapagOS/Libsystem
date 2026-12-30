@@ -22,8 +22,8 @@ def settings(path):
     return result
 
 
-def checkout(revision, folder):
-    """GalapagOS at the commit of `revision`, and nothing else in its folder."""
+def checkout(revision, folder, name="galapagos"):
+    """The repository `name` at its commit in `revision`, and nothing else in its folder."""
     wanted = settings(revision)
 
     def git(*arguments):
@@ -35,9 +35,9 @@ def checkout(revision, folder):
         git("init", "-q")
     known = subprocess.run(["git", "-C", str(folder), "rev-parse", "-q", "--verify", "HEAD"],
                            text=True, stdout=subprocess.PIPE).stdout.strip()
-    if known != wanted["galapagos_revision"]:
-        git("fetch", "-q", "--depth", "1", wanted["galapagos_url"], wanted["galapagos_revision"])
-        git("checkout", "-q", "-f", "--detach", wanted["galapagos_revision"])
+    if known != wanted[f"{name}_revision"]:
+        git("fetch", "-q", "--depth", "1", wanted[f"{name}_url"], wanted[f"{name}_revision"])
+        git("checkout", "-q", "-f", "--detach", wanted[f"{name}_revision"])
     return folder
 
 

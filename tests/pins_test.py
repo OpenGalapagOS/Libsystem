@@ -71,6 +71,10 @@ class Pins(unittest.TestCase):
             into = pins.checkout(revision, self.folder / "work")
             self.assertEqual((into / "file").read_text(), text)
 
+        # Another repository named there is taken by its own commit.
+        revision.write_text(f"galapagos_revision={commits[0]}\nlaunchd_url={up}\nlaunchd_revision={commits[1]}\n")
+        self.assertEqual((pins.checkout(revision, self.folder / "launchd", "launchd") / "file").read_text(), "two")
+
 
 if __name__ == "__main__":
     unittest.main()
