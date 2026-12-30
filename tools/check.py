@@ -137,6 +137,14 @@ class Check:
                 if line.split() and not set(line.split()) & (set(self.members) | set(NOT_MADE)):
                     self.say(LIBSYSTEM, f"{line} of Apple's list is neither made nor explained")
 
+    def second_names(self):
+        """A second name that a library was linked with is there for programs, as Apple's linker makes it.
+        lld leaves it inside when the first name is hidden."""
+        for name, (_, arguments, _) in self.members.items():
+            wanted = {part.split(",")[3] for part in arguments if part.startswith("-Wl,-alias,")}
+            if missing := wanted - self.exports(f"{SYSTEM}/lib{name}.dylib"):
+                self.say(f"lib{name}", f"keeps to itself {' '.join(sorted(missing))}")
+
     def openssl(self):
         """The names of the OpenSSL that is inside are nobody else's: a program that brings its own must
         get that one."""
@@ -227,6 +235,7 @@ class Check:
             if install != LIBSYSTEM:
                 (lists / f"{pathlib.PurePath(install).stem}.txt").write_text("\n".join(lines) + "\n")
         self.libsystem()
+        self.second_names()
         self.openssl()
         self.math()
         self.trampolines()

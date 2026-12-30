@@ -8,6 +8,7 @@ not here: `build.py fetch` gets them at the pinned revision, and applies the pat
 | Folder | Source |
 |---|---|
 | `dyld/` | Apple's dyld |
+| `libdispatch/` | Apple's Grand Central Dispatch |
 | `Libinfo/` | Apple's Libinfo |
 | `libmalloc/` | Apple's memory allocation |
 | `objc4/` | Apple's Objective-C runtime |

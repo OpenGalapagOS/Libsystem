@@ -1,0 +1,16 @@
+Export the table behind DISPATCH_QUEUE_CONCURRENT
+
+Licence: Apache License 2.0, as the file it changes.
+
+diff --git a/src/queue_internal.h b/src/queue_internal.h
+--- a/src/queue_internal.h
++++ b/src/queue_internal.h
+@@ -1024,7 +1024,7 @@
+ 		DISPATCH_QUEUE_ATTR_CONCURRENCY_COUNT * \
+ 		DISPATCH_QUEUE_ATTR_INACTIVE_COUNT )
+ 
+-extern const struct dispatch_queue_attr_s
++DISPATCH_EXPORT const struct dispatch_queue_attr_s
+ _dispatch_queue_attrs[DISPATCH_QUEUE_ATTR_COUNT];
+ 
+ dispatch_queue_attr_info_t _dispatch_queue_attr_to_info(dispatch_queue_attr_t);

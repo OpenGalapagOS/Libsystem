@@ -28,6 +28,9 @@ OS_ENUM(os_log_type, uint8_t,
 OS_EXPORT os_log_t os_log_create(const char *subsystem, const char *category);
 OS_EXPORT bool os_log_type_enabled(os_log_t log, os_log_type_t type);
 
+#define os_log_info_enabled(log) os_log_type_enabled(log, OS_LOG_TYPE_INFO)
+#define os_log_debug_enabled(log) os_log_type_enabled(log, OS_LOG_TYPE_DEBUG)
+
 #define os_log_with_type(log, type, format, ...) \
 	({ if (0) { (void)(log); (void)(type); __builtin_printf(format, ##__VA_ARGS__); } })
 #define os_log(log, format, ...) os_log_with_type(log, OS_LOG_TYPE_DEFAULT, format, ##__VA_ARGS__)
