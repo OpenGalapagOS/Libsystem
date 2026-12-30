@@ -48,6 +48,19 @@ uint32_t _dyld_objc_class_count(void) { return 0; }
 // Each library was linked for the address 0.
 intptr_t _dyld_get_image_slide(const struct mach_header *header) { return (intptr_t)header; }
 const struct mach_header *_dyld_get_image_header(uint32_t index) { return (void *)bench_images[index].header; }
+uint32_t _dyld_image_count(void)
+{
+	uint32_t count = 0;
+
+	while (count < 48 && bench_images[count].header != NULL) count++;
+	return count;
+}
+const char *_dyld_get_image_name(uint32_t index) { return bench_images[index].path; }
+intptr_t _dyld_get_image_vmaddr_slide(uint32_t index) { return (intptr_t)bench_images[index].header; }
+int _NSGetExecutablePath(char *path, uint32_t *size)
+{
+	return strlcpy(path, "/test", *size) < *size ? 0 : -1;
+}
 bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) { return false; }
 extern const struct mach_header _mh_dylib_header;
 const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_header; }
@@ -125,7 +138,15 @@ bool _dyld_find_unwind_sections(void *address, struct dyld_unwind_sections *foun
 	found->compact_unwind_section_length = compact;
 	return true;
 }
-const char *dyld_image_path_containing_address(const void *address) { return NULL; }
+const char *dyld_image_path_containing_address(const void *address)
+{
+	const struct mach_header *header = dyld_image_header_containing_address(address);
+
+	for (int at = 0; at < 48 && header != NULL; at++) {
+		if ((const void *)bench_images[at].header == (const void *)header) return bench_images[at].path;
+	}
+	return NULL;
+}
 
 // A variable of the one thread: bench.py wrote where they begin, in place of the thread's key. No
 // register but the answer's may change.

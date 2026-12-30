@@ -230,6 +230,11 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return 0;
 	case UNIX << 16 | 20: // getpid
 		return 100;
+	case UNIX << 16 | 24: // getuid, geteuid, getgid and getegid: an ordinary user
+	case UNIX << 16 | 25:
+	case UNIX << 16 | 47:
+	case UNIX << 16 | 43:
+		return 501;
 	case UNIX << 16 | 327: // issetugid
 		return 0;
 	case UNIX << 16 | 372: // thread_selfid
@@ -266,6 +271,7 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case UNIX << 16 | 5: // open: no file is there (ENOENT)
 	case UNIX << 16 | 398:
 	case UNIX << 16 | 33: // access
+	case UNIX << 16 | 58: // readlink
 	case UNIX << 16 | 338: // stat and lstat
 	case UNIX << 16 | 340:
 		*error = 1;
@@ -300,6 +306,22 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		*(long *)a[1] = got;
 		mprotect(*(void **)a[1], a[2], a[5]);
 		return 0;
+	case UNIX << 16 | 286: // gettid: the thread has no user of its own (ESRCH)
+		*error = 1;
+		return 3;
+	case UNIX << 16 | 194: // getrlimit: 256 of anything
+		((unsigned long *)a[1])[0] = ((unsigned long *)a[1])[1] = 256;
+		return 0;
+	case UNIX << 16 | 116: // gettimeofday(where to, zone, mach_absolute_time)
+		clock_gettime(CLOCK_REALTIME, &now);
+		if (a[0] != 0) {
+			((long *)a[0])[0] = now.tv_sec;
+			((int *)a[0])[2] = (int)(now.tv_nsec / 1000);
+		}
+		return 0;
+	case UNIX << 16 | 202: // sysctl: nothing is known (ENOENT)
+		*error = 1;
+		return 2;
 	case UNIX << 16 | 274: // sysctlbyname(name, its length, where to, its size, ...)
 		for (unsigned long one = 0; one < sizeof(numbers) / sizeof(numbers[0]); one++) {
 			if (strnlen((char *)a[0], a[1]) == strlen(numbers[one].name) &&
