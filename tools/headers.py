@@ -142,11 +142,14 @@ def mig(host, sdk, arguments, llvm):
             "#!/usr/bin/env bash\n"
             f'exec "{llvm}/clang" -nostdinc -I"{sdk}/usr/include" "$@"\n')
         wrapper.chmod(0o755)
+    # A file that is not asked for is written to the folder it runs in all the same.
+    unasked = host / "unasked"
+    unasked.mkdir(exist_ok=True)
     done = subprocess.run(
         [str(host / "bin/mig"), "-novouchers", "-arch", "i386", "-cc", str(wrapper),
          *map(str, arguments)],
         env={**os.environ, "MIGCC": str(wrapper), "MIGCOM": str(host / "bin/migcom")},
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cwd=unasked, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if done.returncode:
         raise RuntimeError(f"mig {arguments[-1]}: error: {done.stdout.strip()}")
 
