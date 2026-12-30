@@ -6,14 +6,23 @@
 #include <mach-o/dyld_priv.h>
 #include <mach-o/getsect.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 int bench_wrong;
-// Written by bench.py: every library with Objective-C in it.
+extern int bench_main(void);
+int bench_start(void)
+{
+	int wrong = bench_main();
+	fflush(stdout);
+	return wrong != 0;
+}
+// Written by bench.py: every library, where it is, and whether there is Objective-C in it.
 struct {
 	const struct mach_header_64 *header;
-	char path[56];
-} bench_images[16] = {{(void *)-1}};
+	unsigned long size, objc;
+	char path[104];
+} bench_images[48] = {{(void *)-1}};
 
 const char *__progname = "test";
 void _dyld_initializer(void) {}
@@ -40,11 +49,37 @@ const struct mach_header *_dyld_get_image_header(uint32_t index) { return (void 
 bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) { return false; }
 extern const struct mach_header _mh_dylib_header;
 const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_header; }
+// The program ends with the process, and what its thread has goes with it.
+void _tlv_atexit(void (*function)(void *), void *of) {}
+void _tlv_exit(void) {}
 void *dlopen(const char *path, int mode) { return NULL; }
 void *dlsym(void *handle, const char *name) { return NULL; }
 char *dlerror(void) { return "nothing is loaded here"; }
 int dladdr(const void *address, Dl_info *info) { return 0; }
-const struct mach_header *dyld_image_header_containing_address(const void *address) { return NULL; }
+const struct mach_header *dyld_image_header_containing_address(const void *address)
+{
+	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+		if ((unsigned long)address - (unsigned long)bench_images[at].header < bench_images[at].size) {
+			return (const void *)bench_images[at].header;
+		}
+	}
+	return NULL;
+}
+bool _dyld_find_unwind_sections(void *address, struct dyld_unwind_sections *found)
+{
+	const struct mach_header *header = dyld_image_header_containing_address(address);
+	unsigned long frames = 0, compact = 0;
+
+	if (header == NULL) {
+		return false;
+	}
+	found->mh = header;
+	found->dwarf_section = getsectiondata((const void *)header, "__TEXT", "__eh_frame", &frames);
+	found->dwarf_section_length = frames;
+	found->compact_unwind_section = getsectiondata((const void *)header, "__TEXT", "__unwind_info", &compact);
+	found->compact_unwind_section_length = compact;
+	return true;
+}
 const char *dyld_image_path_containing_address(const void *address) { return NULL; }
 
 // A variable of the one thread: bench.py wrote where they begin, in place of the thread's key. No
@@ -91,18 +126,31 @@ struct _dyld_section_info_result _dyld_lookup_section_info(const struct mach_hea
 	return (struct _dyld_section_info_result){NULL, 0};
 }
 
+static _dyld_objc_notify_init2 before_start;
+
 void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks *given)
 {
 	const struct _dyld_objc_callbacks_v4 *callbacks = (const void *)given;
 	struct _dyld_objc_notify_mapped_info infos[16] = {};
 	int count = 0;
 
-	for (; count < 16 && bench_images[count].header != NULL; count++) {
-		infos[count].mh = (const struct mach_header *)bench_images[count].header;
-		infos[count].path = bench_images[count].path;
+	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+		if (bench_images[at].objc) {
+			infos[count].mh = (const struct mach_header *)bench_images[at].header;
+			infos[count++].path = bench_images[at].path;
+		}
 	}
 	callbacks->mapped(count, infos, ^(uint32_t image) {});
-	for (int at = 0; at < count; at++) {
-		callbacks->init(&infos[at]);
+	before_start = callbacks->init;
+}
+
+// dyld says of each library that its own code is about to start, which is after libSystem's.
+void bench_begin(void)
+{
+	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+		if (bench_images[at].objc && before_start != NULL) {
+			before_start(&(struct _dyld_objc_notify_mapped_info){
+			    .mh = (const struct mach_header *)bench_images[at].header, .path = bench_images[at].path});
+		}
 	}
 }

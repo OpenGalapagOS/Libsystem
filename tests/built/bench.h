@@ -3,7 +3,17 @@
 #pragma once
 #include <stdio.h>
 
+#ifdef __cplusplus
+extern "C"
+#else
+extern
+#endif
+int bench_main(void);
+#ifdef __cplusplus
+extern "C" int bench_wrong;
+#else
 extern int bench_wrong;
+#endif
 #define CHECK(what) \
 	do { \
 		if (!(what)) { \
@@ -14,9 +24,9 @@ extern int bench_wrong;
 /* Two numbers, which are told when they are not the same. */
 #define SAME(one, other) \
 	do { \
-		long long found = (long long)(one), wanted = (long long)(other); \
-		if (found != wanted) { \
+		long long bench_one = (long long)(one), bench_other = (long long)(other); \
+		if (bench_one != bench_other) { \
 			bench_wrong++; \
-			printf("%s:%d: %s is %lld and not %lld\n", __FILE_NAME__, __LINE__, #one, found, wanted); \
+			printf("%s:%d: %s is %lld and not %lld\n", __FILE_NAME__, __LINE__, #one, bench_one, bench_other); \
 		} \
 	} while (0)

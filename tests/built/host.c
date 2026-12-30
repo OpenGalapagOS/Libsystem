@@ -24,6 +24,7 @@ static const char *const kinds[] = {"Mach trap", "system call", "machine call"};
 #define PC(c) ((c)->uc_mcontext.gregs[REG_RIP])
 #define FRAME(c) ((c)->uc_mcontext.gregs[REG_RBP])
 #define ASK 2
+#define BEFORE(c) (*(unsigned long *)(c)->uc_mcontext.gregs[REG_RSP])
 static void set_thread(unsigned long at) { syscall(SYS_arch_prctl, 0x1001, at); }
 #define ENTER()
 #define LEAVE()
@@ -31,6 +32,7 @@ static void set_thread(unsigned long at) { syscall(SYS_arch_prctl, 0x1001, at); 
 #define PC(c) ((c)->uc_mcontext.pc)
 #define FRAME(c) ((c)->uc_mcontext.regs[29])
 #define ASK 4
+#define BEFORE(c) ((c)->uc_mcontext.regs[30])
 // Linux's own library has this register too, so it is changed on each way in and out.
 static unsigned long own, theirs;
 static void set_thread(unsigned long at) { theirs = at; }
@@ -50,7 +52,8 @@ static void end(ucontext_t *context, const char *form, ...)
 	va_start(list, form);
 	int size = vsnprintf(text, sizeof(text) - 512, form, list);
 	va_end(list);
-	size += snprintf(text + size, sizeof(text) - size, "\n  at <%lx>\n", (unsigned long)PC(context));
+	size += snprintf(text + size, sizeof(text) - size, "\n  at <%lx>\n  after <%lx>\n",
+	    (unsigned long)PC(context), (unsigned long)BEFORE(context));
 	for (int one = 0; one < sayers; one++) {
 		if (said[one][1] != 0) {
 			size += snprintf(text + size, sizeof(text) - size, "  it says: %s (%lx)\n", (char *)said[one][1],
@@ -94,7 +97,7 @@ static long memory(unsigned long at, unsigned long size, unsigned long mask, int
 	}
 	mask |= 0x3FFF;
 	// An address that is only wished for, and what is after it.
-	for (at = (at + mask) & ~mask; at != 0 && at < 0x1000000000; at += whole > mask ? (whole + mask) & ~mask : mask + 1) {
+	for (at = (at + mask) & ~mask; at != 0 && at < 0x1000000000; at += (whole + mask) & ~mask) {
 		got = (unsigned long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
 		if (got == at) {
 			return at;
@@ -139,7 +142,8 @@ static int message(int number, unsigned *m)
 		m[8] = 0;
 		memcpy(m + 9, &at, 8);
 		m[1] = 44;
-	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, _synchronize: nothing interrupts the one thread
+	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, and _synchronize
+		// Nothing interrupts the one thread.
 		m[8] = 0;
 		m[1] = 36;
 	} else if (number == 4822) { // mach_vm_deferred_reclamation_buffer_allocate(length, longest)
@@ -220,8 +224,38 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return 0;
 	case UNIX << 16 | 515: // ulock_wait and ulock_wake: there is one thread
 	case UNIX << 16 | 516:
-	case UNIX << 16 | 75: // madvise
 		return 0;
+	case UNIX << 16 | 75: // madvise
+		if (a[2] == 11) { // MADV_ZERO
+			memset((void *)a[0], 0, a[1]);
+		}
+		return 0;
+	case UNIX << 16 | 53: // sigaltstack(new, old): there is none
+		if (a[1] != 0) {
+			((unsigned long *)a[1])[0] = ((unsigned long *)a[1])[1] = 0;
+			((unsigned long *)a[1])[2] = 4;
+		}
+		return 0;
+	case UNIX << 16 | 184: // sigreturn, with which longjmp(3) says that it leaves the other stack
+		if (a[0] == 0) {
+			return 0;
+		}
+		break;
+	case UNIX << 16 | 48: // sigprocmask(how, new, old)
+		if (a[2] != 0) {
+			*(unsigned *)a[2] = 0;
+		}
+		return 0;
+	case UNIX << 16 | 5: // open: no file is there (ENOENT)
+	case UNIX << 16 | 398:
+	case UNIX << 16 | 33: // access
+	case UNIX << 16 | 338: // stat and lstat
+	case UNIX << 16 | 340:
+		*error = 1;
+		return 2;
+	case UNIX << 16 | 339: // fstat: there are no files (EBADF)
+		*error = 1;
+		return 9;
 	case UNIX << 16 | 54: // ioctl: nothing is a terminal (ENOTTY)
 		*error = 1;
 		return 25;

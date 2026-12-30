@@ -33,6 +33,7 @@ HOST = {
     "x86_64": (["cc", "-static"], []),
     "arm64": (["aarch64-linux-gnu-gcc", "-static"], ["qemu-aarch64"]),
 }
+LANGUAGES = {".c": "c", ".m": "objective-c", ".cpp": "c++"}
 DYLD = "/usr/lib/system/libdyld.dylib"
 FIRST = 0x10_0000_0000
 ALIGNED = 0x4000
@@ -138,15 +139,14 @@ class Bench:
                     # There is one thread, and its variables stay where the file has them.
                     data = min(other.address for other in image.file.sections if other.kind in (0x11, 0x12))
                     for at in range(begin, end, 24):
-                        image.write(image.base + at + 8, "<Q", image.base + data)
+                        image.write(image.base + at, "<2Q", self.test.exports["__tlv_bootstrap"], image.base + data)
                 if section.name == "__text":
                     self.stop_asking(image, begin, end)
         listed = self.test.exports.get("_bench_images")
-        with_objc = [image for image in self.order
-                     if any(section.name == "__objc_imageinfo" for section in image.file.sections)]
-        for number, image in enumerate(with_objc):
-            path = image.install.encode()[:55]
-            self.test.write(listed + 64 * number, "<Q56s", image.base, path)
+        for number, image in enumerate(self.order):
+            objc = any(section.name == "__objc_imageinfo" for section in image.file.sections)
+            self.test.write(listed + 128 * number, "<3Q104s", image.base, len(image.memory), objc,
+                            image.install.encode()[:103])
 
     def stop_asking(self, image, begin, end):
         """The instructions for the kernel become ones that stop. Only libsystem_kernel has them, and
@@ -175,8 +175,11 @@ class Bench:
         source = HERE / "host.c"
         if not program.exists() or program.stat().st_mtime < source.stat().st_mtime:
             program.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-fno-stack-protector", "-o", program, source],
+            # Made beside it and then put there in one step, because other tests may run it now.
+            made = program.with_name(f"bench.{os.getpid()}")
+            subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-fno-stack-protector", "-o", made, source],
                            check=True)
+            made.replace(program)
         return [*runner, str(program)]
 
     def run(self):
@@ -205,7 +208,9 @@ class Bench:
                 for at in range(section.address, section.address + section.size, wide):
                     value = struct.unpack_from(form, image.memory, at)[0]
                     plan.append(f"start {value + (image.base if wide == 4 else 0):x}")
-        plan.append(f"main {self.test.exports['_bench_main']:x}")
+            if image.install == system:
+                plan.append(f"start {self.test.exports['_bench_begin']:x}")
+        plan.append(f"main {self.test.exports['_bench_start']:x}")
         (self.folder / "memory").write_bytes(data)
         (self.folder / "plan").write_text("\n".join(plan) + "\n")
         done = subprocess.run([*self.host(), self.folder / "plan", self.folder / "memory"], text=True,
@@ -233,10 +238,16 @@ def compiled(processor, source, folder, *flags):
                            os.path.join(os.environ["LIBSYSTEM_LLVM"], "clang") or "clang-20",
                            "-print-prog-name=clang"], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
     target = pathlib.Path(folder) / f"{processor}.dylib"
+    libraries = []
+    if source.suffix == ".cpp":
+        flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
+        libraries = [root / "usr/lib/libc++.1.dylib"]
+    if source.suffix == ".m":
+        flags = (*flags, "-fobjc-arc", "-fobjc-exceptions", "-Wno-everything")
     subprocess.run([
         llvm, f"--target={processor}-apple-macos26.5", *own.flags, "-isysroot", sdk, "-O1", "-g0", "-w",
-        "-fno-builtin", "-fno-stack-protector", "-I", HERE, *flags, HERE / "dyld.c", source,
-        "-fuse-ld=lld", "-nostdlib", "-dynamiclib", "-Wl,-w", "-Wl,-fixup_chains", "-Wl,-install_name,/test.dylib",
+        "-fno-builtin", "-fno-stack-protector", "-I", HERE, "-x", "c", HERE / "dyld.c", "-x", LANGUAGES[source.suffix], *flags, source,
+        "-x", "none",        "-fuse-ld=lld", "-nostdlib", "-dynamiclib", "-Wl,-w", "-Wl,-fixup_chains", "-Wl,-install_name,/test.dylib",
         f"-Wl,-syslibroot,{root}", root / "usr/lib/libSystem.B.dylib", root / "usr/lib/libobjc.A.dylib",
-        "-o", target], check=True)
+        *libraries, "-o", target], check=True)
     return target
