@@ -61,6 +61,8 @@ int _NSGetExecutablePath(char *path, uint32_t *size)
 {
 	return strlcpy(path, "/test", *size) < *size ? 0 : -1;
 }
+// Of a start on the same stack, which the bench has none of.
+void _dyld_stack_range(const void **bottom, const void **top) { *bottom = *top = NULL; }
 bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) { return false; }
 extern const struct mach_header _mh_dylib_header;
 const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_header; }
