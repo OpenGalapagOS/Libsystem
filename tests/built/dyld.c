@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+// The answers of dyld's library that the libraries ask for in the bench (bench.py): what is loaded was
+// loaded before the program began, nothing is loaded later, and there is no shared cache.
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/dyld_priv.h>
+#include <mach-o/getsect.h>
+#include <stdbool.h>
+#include <string.h>
+
+int bench_wrong;
+// Written by bench.py: every library with Objective-C in it.
+struct {
+	const struct mach_header_64 *header;
+	char path[56];
+} bench_images[16] = {{(void *)-1}};
+
+void _dyld_initializer(void) {}
+dyld_platform_t dyld_get_active_platform(void) { return PLATFORM_MACOS; }
+bool dyld_program_sdk_at_least(dyld_build_version_t version) { return true; }
+bool dyld_sdk_at_least(const struct mach_header *header, dyld_build_version_t version) { return true; }
+uint32_t dyld_get_program_sdk_version(void) { return 0x1a0500; }
+uint32_t dyld_get_program_min_os_version(void) { return 0x1a0500; }
+uint64_t dyld_get_program_sdk_version_token(void) { return 0x1a0500; }
+int32_t NSVersionOfLinkTimeLibrary(const char *name) { return -1; }
+bool dyld_process_is_restricted(void) { return false; }
+bool dyld_shared_cache_some_image_overridden(void) { return false; }
+const void *_dyld_get_shared_cache_range(size_t *length) { return NULL; }
+bool _dyld_is_memory_immutable(const void *address, size_t length) { return false; }
+const void *_dyld_for_objc_header_opt_ro(void) { return NULL; }
+void *_dyld_for_objc_header_opt_rw(void) { return NULL; }
+const char *_dyld_get_objc_selector(const char *name) { return NULL; }
+void _dyld_for_each_objc_class(const char *name, void (^each)(void *, bool, bool *)) {}
+void _dyld_for_each_objc_protocol(const char *name, void (^each)(void *, bool, bool *)) {}
+uint32_t _dyld_objc_class_count(void) { return 0; }
+void *dlopen(const char *path, int mode) { return NULL; }
+void *dlsym(void *handle, const char *name) { return NULL; }
+char *dlerror(void) { return "nothing is loaded here"; }
+int dladdr(const void *address, Dl_info *info) { return 0; }
+const struct mach_header *dyld_image_header_containing_address(const void *address) { return NULL; }
+const char *dyld_image_path_containing_address(const void *address) { return NULL; }
+
+// A variable of the one thread: bench.py wrote where they begin, in place of the thread's key. No
+// register but the answer's may change.
+#if defined(__x86_64__)
+__asm__(".globl __tlv_bootstrap\n__tlv_bootstrap:\n\tmovq 8(%rdi), %rax\n\taddq 16(%rdi), %rax\n\tret\n");
+#else
+__asm__(".globl __tlv_bootstrap\n.p2align 2\n__tlv_bootstrap:\n\tstp x8, x9, [sp, #-16]!\n"
+        "\tldp x8, x9, [x0, #8]\n\tadd x0, x8, x9\n\tldp x8, x9, [sp], #16\n\tret\n");
+#endif
+
+struct _dyld_section_info_result _dyld_lookup_section_info(const struct mach_header *header,
+    _dyld_section_location_info_t location, enum _dyld_section_location_kind kind)
+{
+	static const char *const names[] = {
+		[_dyld_section_location_objc_image_info] = "__objc_imageinfo",
+		[_dyld_section_location_data_sel_refs] = "__objc_selrefs",
+		[_dyld_section_location_data_msg_refs] = "__objc_msgrefs",
+		[_dyld_section_location_data_class_refs] = "__objc_classrefs",
+		[_dyld_section_location_data_super_refs] = "__objc_superrefs",
+		[_dyld_section_location_data_protocol_refs] = "__objc_protorefs",
+		[_dyld_section_location_data_class_list] = "__objc_classlist",
+		[_dyld_section_location_data_non_lazy_class_list] = "__objc_nlclslist",
+		[_dyld_section_location_data_stub_list] = "__objc_stublist",
+		[_dyld_section_location_data_category_list] = "__objc_catlist",
+		[_dyld_section_location_data_category_list2] = "__objc_catlist2",
+		[_dyld_section_location_data_non_lazy_category_list] = "__objc_nlcatlist",
+		[_dyld_section_location_data_protocol_list] = "__objc_protolist",
+		[_dyld_section_location_data_objc_fork_ok] = "__objc_fork_ok",
+		[_dyld_section_location_data_raw_isa] = "__objc_rawisa",
+		[_dyld_section_location_count] = NULL,
+	};
+	static const char *const segments[] = {"__DATA", "__DATA_CONST", "__DATA_DIRTY", "__AUTH", "__AUTH_CONST"};
+
+	if (names[kind] != NULL) {
+		for (int at = 0; at < 5; at++) {
+			unsigned long size = 0;
+			void *found = getsectiondata((const struct mach_header_64 *)header, segments[at], names[kind], &size);
+			if (found != NULL) {
+				return (struct _dyld_section_info_result){found, size};
+			}
+		}
+	}
+	return (struct _dyld_section_info_result){NULL, 0};
+}
+
+void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks *given)
+{
+	const struct _dyld_objc_callbacks_v4 *callbacks = (const void *)given;
+	struct _dyld_objc_notify_mapped_info infos[16] = {};
+	int count = 0;
+
+	for (; count < 16 && bench_images[count].header != NULL; count++) {
+		infos[count].mh = (const struct mach_header *)bench_images[count].header;
+		infos[count].path = bench_images[count].path;
+	}
+	callbacks->mapped(count, infos, ^(uint32_t image) {});
+	for (int at = 0; at < count; at++) {
+		callbacks->init(&infos[at]);
+	}
+}

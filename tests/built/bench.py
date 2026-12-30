@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Calls functions of the files that were built, in one process of the computer that builds.
+
+A test is a library for macOS (programs/). It and every library it needs are laid out in memory here, as
+dyld would, and host.c, a program for Linux, maps that and calls it. For the other processor that is done in
+QEMU. The code that runs is the built one, down to the instruction that asks the kernel. That
+instruction is replaced by one that stops: host.c then gives the answer the tests need, and an ask it
+does not know ends the test with its number. dyld itself is not there. dyld.c has the few answers of
+its library that are asked for, and any other name of it ends the test as well.
+
+This is for tests alone. Nothing of it is handed out, and it is no way to run a program: there is one
+thread, no file and no other process.
+"""
+
+import dataclasses
+import os
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+TOP = HERE.parent.parent
+sys.path.insert(0, str(TOP / "tools"))
+
+import macho  # noqa: E402
+from processors import PROCESSORS  # noqa: E402
+
+WORK = pathlib.Path(os.environ.get("LIBSYSTEM_WORK") or TOP / ".scratch/work").resolve()
+BUILT = [name for name in PROCESSORS if (WORK / name / "root/usr/lib/libSystem.B.dylib").exists()]
+HOST = {
+    "x86_64": (["cc", "-static"], []),
+    "arm64": (["aarch64-linux-gnu-gcc", "-static"], ["qemu-aarch64"]),
+}
+DYLD = "/usr/lib/system/libdyld.dylib"
+FIRST = 0x10_0000_0000
+ALIGNED = 0x4000
+S_THREAD_VARIABLES = 0x13
+# The page the kernel shares with every program: {where: (how it is written, what)}.
+SHARED = {
+    "x86_64": (0x7FFF_FFE0_0000, 0x1000, {
+        # MMX to SSE4.2, 64-byte lines.
+        0x10: ("Q", 0x72F), 0x1E: ("H", 14), 0x20: ("I", 0x72F), 0x22: ("B", 1), 0x26: ("H", 64),
+        0x34: ("3B", 1, 1, 1), 0x38: ("Q", 1 << 33), 0x4D: ("B", 12), 0x58: ("I", 1 << 31), 0x68: ("I", 1)}),
+    "arm64": (0xF_FFFF_4000, 0xC000, {
+        0x25: ("B", 14), 0x37: ("B", 14),
+        0x8022: ("B", 1), 0x8025: ("B", 14), 0x8026: ("H", 64), 0x8034: ("4B", 1, 1, 1, 14),
+        0x8038: ("Q", 1 << 33)}),
+}
+
+
+def rounded(value, to=ALIGNED):
+    return (value + to - 1) // to * to
+
+
+@dataclasses.dataclass
+class Image:
+    install: str
+    file: macho.File
+    base: int
+    memory: bytearray
+
+    def __post_init__(self):
+        self.symbols = self.file.symbols()
+        self.exports = {symbol.name: symbol.address + self.base for symbol in self.symbols if symbol.exported}
+        self.needs = self.file.named(*macho.DEPENDENCIES)
+        self.passes_on = self.file.named(macho.LC_REEXPORT_DYLIB)
+
+    def write(self, address, *what):
+        struct.pack_into(*what[:1], self.memory, address - self.base, *what[1:])
+
+
+class Bench:
+    """One test's library and all it needs, for one processor."""
+
+    def __init__(self, processor, program, folder):
+        self.processor = processor
+        self.folder = pathlib.Path(folder)
+        self.root = WORK / processor / "root"
+        self.images = {}
+        self.order = []
+        self.next = FIRST
+        self.missing = []
+        self.test = self.load("/test.dylib", program)
+        # What stops, one for each name nobody has.
+        self.stops = self.next
+        self.fix()
+
+    def load(self, install, path=None):
+        if install in self.images or install == DYLD:
+            return self.images.get(install)
+        file = macho.File((path or self.root / install[1:]).read_bytes())
+        end = max(segment.address + segment.size for segment in file.segments)
+        image = self.images[install] = Image(install, file, self.next, bytearray(rounded(end)))
+        self.next += rounded(end) + ALIGNED
+        for segment in file.segments:
+            image.memory[segment.address:segment.address + segment.file_size] = (
+                file.data[segment.offset:segment.offset + segment.file_size])
+        for other in image.needs:
+            self.load(other)
+        self.order.append(image)
+        return image
+
+    def find(self, install, name, seen=()):
+        """The address of a name in a library or in those it passes on."""
+        if install == DYLD:
+            return self.test.exports.get(name)
+        image = self.images[install]
+        if name in image.exports:
+            return image.exports[name]
+        for other in image.passes_on:
+            if other not in seen and (found := self.find(other, name, (*seen, install))):
+                return found
+        return None
+
+    def address(self, image, fixup):
+        if fixup.library >= 0:
+            library = image.needs[fixup.library - 1] if fixup.library else image.install
+            found = self.find(library, fixup.name)
+        else:
+            # The first that has it.
+            found = next((one.exports[fixup.name] for one in self.order if fixup.name in one.exports), None)
+        if found is None and not fixup.weak:
+            if fixup.name not in self.missing:
+                self.missing.append(fixup.name)
+            return self.stops + 4 * self.missing.index(fixup.name) + fixup.target
+        return found + fixup.target if found else 0
+
+    def fix(self):
+        for image in self.order:
+            for fixup in image.file.fixups():
+                value = self.address(image, fixup) if fixup.name else fixup.target + image.base
+                image.write(fixup.address + image.base, "<Q", value)
+            for section in image.file.sections:
+                begin, end = section.address, section.address + section.size
+                if section.kind == S_THREAD_VARIABLES:
+                    # There is one thread, and its variables stay where the file has them.
+                    data = min(other.address for other in image.file.sections if other.kind in (0x11, 0x12))
+                    for at in range(begin, end, 24):
+                        image.write(image.base + at + 8, "<Q", image.base + data)
+                if section.name == "__text":
+                    self.stop_asking(image, begin, end)
+        listed = self.test.exports.get("_bench_images")
+        with_objc = [image for image in self.order
+                     if any(section.name == "__objc_imageinfo" for section in image.file.sections)]
+        for number, image in enumerate(with_objc):
+            path = image.install.encode()[:55]
+            self.test.write(listed + 64 * number, "<Q56s", image.base, path)
+
+    def stop_asking(self, image, begin, end):
+        """The instructions for the kernel become ones that stop. Only libsystem_kernel has them, and
+        one function of libsystem_platform."""
+        memory = image.memory
+        if self.processor == "x86_64":
+            if image.install.endswith(("/libsystem_kernel.dylib", "/libsystem_platform.dylib")):
+                while (begin := memory.find(b"\x0f\x05", begin, end)) >= 0:
+                    memory[begin:begin + 2] = b"\x0f\x0b"
+            return
+        words = memoryview(memory)[begin:end].cast("I")
+        for at, word in enumerate(words):
+            if word == 0xD4001001:  # svc #0x80
+                words[at] = 0
+            elif word & 0xFFFFFFE0 == 0xD53BD060:
+                # Linux gives a program no TPIDRRO_EL0 to set, and host.c changes the other one.
+                words[at] = word & 0x1F | 0xD53BD040
+        words.release()
+
+    def host(self):
+        compiler, runner = HOST[self.processor]
+        program = WORK / self.processor / "obj/bench"
+        source = HERE / "host.c"
+        if not program.exists() or program.stat().st_mtime < source.stat().st_mtime:
+            program.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-fno-stack-protector", "-o", program, source],
+                           check=True)
+        return [*runner, str(program)]
+
+    def run(self):
+        """(what the program ended with, what it wrote)."""
+        data = bytearray()
+        plan = []
+        for image in self.order:
+            plan.append(f"map {image.base:x} {len(image.memory):x} {len(data):x}")
+            data += image.memory
+        count = rounded(4 * len(self.missing) + 1)
+        plan.append(f"map {self.stops:x} {count:x} {len(data):x}")
+        data += (b"\x0f\x0b\x0f\x0b" if self.processor == "x86_64" else bytes(4)) * (count // 4)
+        where, size, fields = SHARED[self.processor]
+        page = bytearray(size)
+        for at, (form, *values) in fields.items():
+            struct.pack_into(f"<{form}", page, at, *values)
+        plan.append(f"map {where:x} {size:x} {len(data):x}")
+        data += page
+        # libSystem starts first, as dyld does it, and with it its members and libobjc.
+        system = "/usr/lib/libSystem.B.dylib"
+        for image in sorted(self.order, key=lambda one: one.install != system):
+            for section in image.file.initializers():
+                form, wide = ("<I", 4) if section.kind == macho.S_INIT_FUNC_OFFSETS else ("<Q", 8)
+                for at in range(section.address, section.address + section.size, wide):
+                    value = struct.unpack_from(form, image.memory, at)[0]
+                    plan.append(f"start {value + (image.base if wide == 4 else 0):x}")
+        plan.append(f"main {self.test.exports['_bench_main']:x}")
+        (self.folder / "memory").write_bytes(data)
+        (self.folder / "plan").write_text("\n".join(plan) + "\n")
+        done = subprocess.run([*self.host(), self.folder / "plan", self.folder / "memory"], text=True,
+                              errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+        return done.returncode, re.sub(r"<([0-9a-f]+)>", lambda found: self.name(int(found[1], 16)), done.stdout)
+
+    def name(self, address):
+        if 0 <= address - self.stops < 4 * len(self.missing):
+            return f"{self.missing[(address - self.stops) // 4]}, which nobody has here"
+        for image in self.order:
+            if 0 <= address - image.base < len(image.memory):
+                before = [symbol for symbol in image.symbols if symbol.address + image.base <= address]
+                if before:
+                    nearest = max(before, key=lambda symbol: symbol.address)
+                    away = address - image.base - nearest.address
+                    return f"{nearest.name}+{away:#x} in {pathlib.PurePath(image.install).name}"
+        return f"{address:#x}"
+
+
+def compiled(processor, source, folder, *flags):
+    """A test's library, of its source and dyld.c, against the headers and libraries that were built."""
+    own = PROCESSORS[processor]
+    sdk, root = WORK / processor / "sdk", WORK / processor / "root"
+    llvm = subprocess.run([os.environ.get("LIBSYSTEM_LLVM", "") and
+                           os.path.join(os.environ["LIBSYSTEM_LLVM"], "clang") or "clang-20",
+                           "-print-prog-name=clang"], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+    target = pathlib.Path(folder) / f"{processor}.dylib"
+    subprocess.run([
+        llvm, f"--target={processor}-apple-macos26.5", *own.flags, "-isysroot", sdk, "-O1", "-g0", "-w",
+        "-fno-builtin", "-fno-stack-protector", "-I", HERE, *flags, HERE / "dyld.c", source,
+        "-fuse-ld=lld", "-nostdlib", "-dynamiclib", "-Wl,-w", "-Wl,-fixup_chains", "-Wl,-install_name,/test.dylib",
+        f"-Wl,-syslibroot,{root}", root / "usr/lib/libSystem.B.dylib", root / "usr/lib/libobjc.A.dylib",
+        "-o", target], check=True)
+    return target

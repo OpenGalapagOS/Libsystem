@@ -89,9 +89,15 @@ class Check:
         build = file.one(macho.LC_BUILD_VERSION)
         if build is None or int.from_bytes(build[8:12], "little") != 1:
             self.say(name, "is not for macOS")
-        for library in file.named(*macho.DEPENDENCIES):
+        libraries = file.named(*macho.DEPENDENCIES)
+        for library in libraries:
             if library not in self.files:
                 self.say(name, f"needs {library}, which was not built")
+        # dyld looks for a name in the library whose number stands beside it.
+        elsewhere = sorted({fixup.name for fixup in file.fixups() if fixup.library > 0 and not fixup.weak and (
+            fixup.library > len(libraries) or fixup.name not in self.exports(libraries[fixup.library - 1]))})
+        if elsewhere:
+            self.say(name, f"looks in the wrong library for {' '.join(elsewhere)}")
         starts = [section.name for section in file.initializers()]
         if starts and name not in MAY_START:
             self.say(name, f"runs something of its own when it is loaded ({', '.join(starts)})")
