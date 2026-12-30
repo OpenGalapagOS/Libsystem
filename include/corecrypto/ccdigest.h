@@ -2,9 +2,9 @@
 #pragma once
 /*
  * The names user space calls of Apple's cryptography library, and nothing else of it: Apple
- * publishes that library for reading only. lib/random.c gives the random numbers, and
- * lib/digest_missing.c says of the digests that they are missing. The names were read off the calls
- * in Libc, libmalloc and dyld, and not off that library's own headers.
+ * publishes that library for reading only. lib/random.c gives the random numbers, and lib/digest.c the
+ * digests. The names were read off the calls in Libc, libmalloc and dyld, and not off that library's
+ * own headers.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -13,6 +13,8 @@ struct ccdigest_info {
 	size_t output_size;
 	/* What a digest under way needs, in bytes. */
 	size_t state_size;
+	/* How much of the data is taken in at once, in bytes. */
+	size_t block_size;
 };
 
 struct ccdigest_ctx {

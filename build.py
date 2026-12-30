@@ -4,9 +4,10 @@
     build.py fetch      the sources GalapagOS pins, with this repository's patches
     build.py headers    also the build's own tools and the headers everything is compiled with
     build.py build      also dyld, libSystem and its members, libc++, libobjc and the first program
-    build.py check      also what is checked of the files (tools/check.py)
+    build.py check      also what is checked of the files (tools/check.py), and the tests that need the
+                        sources (tests/sourced/)
 
-It needs an x86_64 Linux with the programs in NEEDED below and clang, lld and LLVM 20. The files are
+It needs an x86_64 Linux with the programs in NEEDED and CHECKING below and clang, lld and LLVM 20. The files are
 in <work>/root, the licences that go wherever they go in <work>/out/licences, and what failed in
 <work>/out/summary.txt. A library that fails does not stop the others.
 
@@ -39,6 +40,7 @@ import pins  # noqa: E402
 
 STAGES = ("fetch", "headers", "build", "check")
 NEEDED = "cc awk bison flex m4 patch perl rpcgen unifdef".split()
+CHECKING = "aarch64-linux-gnu-gcc qemu-aarch64".split()
 LLVM = "clang clang++ ld64.lld llvm-ar llvm-nm".split()
 
 
@@ -70,6 +72,18 @@ def llvm_folder():
     return pathlib.Path(subprocess.run(
         ["clang-20", "-print-prog-name=clang"], check=True, text=True,
         stdout=subprocess.PIPE).stdout.strip()).parent
+
+
+def sourced(work):
+    """What fails of the tests that compile files of the sources for this computer."""
+    wrong = []
+    for test in sorted((HERE / "tests/sourced").glob("*_test.py")):
+        done = subprocess.run([sys.executable, str(test)], text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, env={**os.environ, "LIBSYSTEM_WORK": str(work)})
+        print(done.stdout, end="", flush=True)
+        if done.returncode:
+            wrong.append(f"{test.relative_to(HERE)} failed")
+    return wrong
 
 
 def finish(builder, wrong):
@@ -104,7 +118,8 @@ def main():
         return 0
 
     llvm = llvm_folder()
-    missing = [name for name in NEEDED if not shutil.which(name)]
+    missing = [name for name in NEEDED + (CHECKING if stage == "check" else [])
+               if not shutil.which(name)]
     missing += [name for name in LLVM if not (llvm and (llvm / name).exists())]
     if missing:
         print("not found:", *missing, file=sys.stderr)
@@ -131,6 +146,7 @@ def main():
             wrong = Check(builder, libraries.members).make()
         except Exception:  # noqa: BLE001: the summary of the build is still written
             wrong = [traceback.format_exc()]
+        wrong += sourced(work)
     return finish(builder, wrong)
 
 

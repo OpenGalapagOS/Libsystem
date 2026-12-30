@@ -44,7 +44,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q clang-20 lld-20 llvm-20 ccache bison flex m4 unifdef perl gawk rpcsvc-proto
+          sudo apt-get install -y -q clang-20 lld-20 llvm-20 ccache bison flex m4 unifdef perl gawk rpcsvc-proto gcc-aarch64-linux-gnu qemu-user
 
       # Without the kernel's sources: their repository has Apple's corecrypto, which is not to be
       # kept anywhere.

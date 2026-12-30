@@ -621,12 +621,22 @@ class Libraries:
                                   ["-O2", "-std=gnu17", "-fno-builtin", "-frounding-math"])
         self.member("system_m", objects, version=self.pins["openlibm_version"])
 
+    def digest(self):
+        """The digests, for libcorecrypto and for dyld. Of OpenSSL these files alone are compiled, and
+        its names stay inside: many programs bring an OpenSSL of their own."""
+        root = self.src / "openssl"
+        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
+        return [
+            self.own("digest.c", "-std=gnu17", *inside),
+            *(Unit(root / f"crypto/sha/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
+              for name in ("sha1dgst", "sha256", "sha512"))]
+
     def services(self):
         """The members Apple does not publish: this repository's own (lib/). Those of a service say
         that it is not there."""
         flags = ["-Os", "-std=gnu17", "-fblocks", "-fno-common", *PRIVATE]
         for name, sources in {
-            "corecrypto": "random.c digest_missing.c",
+            "corecrypto": "random.c",
             "xpc": "xpc.c",
             "system_trace": "trace.c",
             "system_sanitizers": "sanitizers.c",
@@ -636,6 +646,8 @@ class Libraries:
             "system_asl": "asl.c",
         }.items():
             units = [self.own(source) for source in sources.split()]
+            if name == "corecrypto":
+                units += self.digest()
             if name == "system_asl":
                 root = self.src / "Libc"
                 units.append(Unit(root / "gen/oldsyslog.c",
@@ -721,7 +733,7 @@ class Libraries:
         dyld = self.b.compile("dyld", self.dyld_units("dyld-mighty"), self.dyld_flags(
             "-DBUILDING_DYLD=1", "-DDYLD_VERSION=" + self.pins["dyld_version"]))
         dyld += self.b.compile("dyld_own", [
-            self.own("dyld_policy.c", "-std=gnu17"), self.own("digest_missing.c", "-std=gnu17"),
+            self.own("dyld_policy.c", "-std=gnu17"), *self.digest(),
             self.own("dyld_allocator.cpp", *self.CXX20)],
             self.dyld_flags("-DBUILDING_DYLD=1", "-fno-builtin"))
         library = self.b.compile(
