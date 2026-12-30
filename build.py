@@ -18,6 +18,8 @@ LIBSYSTEM_JOBS        compilers at once, by default one for each processor
 LIBSYSTEM_LLVM        the folder of clang and LLVM's programs, by default clang-20's
 LIBSYSTEM_GALAPAGOS   a checkout of GalapagOS to take the sources of, by default the commit in
                       `revision`, which is fetched
+LIBSYSTEM_LAUNCHD     a checkout of launchd to take libxpc of, as it stands there, by default the commit in
+                      `revision`
 """
 
 import hashlib
@@ -65,6 +67,17 @@ def fetch(work, galapagos):
     subprocess.run([*script, "prepare", *pins.SOURCES, *kept, "--into", str(work / "src"),
                     "--patches", str(HERE / "patches")], check=True)
     mark.write_text(state.hexdigest())
+
+
+def ours(work):
+    """libxpc is of this project's own launchd. Its folder in src/ is as those of the sources are."""
+    own = os.environ.get("LIBSYSTEM_LAUNCHD")
+    source = (pathlib.Path(own).resolve() if own else
+              pins.checkout(HERE / "revision", work / "launchd", "launchd"))
+    into = work / "src/launchd"
+    shutil.rmtree(into, ignore_errors=True)
+    shutil.copytree(source, into, ignore=shutil.ignore_patterns(".git", ".scratch"))
+    return {name: value for name, value in pins.settings(HERE / "revision").items() if name.startswith("launchd_")}
 
 
 def llvm_folder():
@@ -144,6 +157,7 @@ def main():
                  pins.checkout(HERE / "revision", work / "GalapagOS"))
     pinned = pins.load(galapagos)
     fetch(work, galapagos)
+    pinned |= ours(work)
     if stage == "fetch":
         return 0
 

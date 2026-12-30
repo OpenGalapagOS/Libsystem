@@ -178,7 +178,7 @@ class Bench:
         if not program.exists() or program.stat().st_mtime < source.stat().st_mtime:
             program.parent.mkdir(parents=True, exist_ok=True)
             # Made beside it and then put there in one step, because other tests may run it now.
-            made = program.with_name(f"bench.{os.getpid()}")
+            made = program.with_name(f"bench.{pathlib.Path(self.folder).name}")
             subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-fno-stack-protector", "-o", made, source],
                            check=True)
             made.replace(program)

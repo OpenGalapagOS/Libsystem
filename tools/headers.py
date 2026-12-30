@@ -382,6 +382,7 @@ class Headers:
         self.tree("libdispatch/dispatch", "dispatch")
         self.tree("libdispatch/os", "os")
         self.tree("libdispatch/private", "dispatch")
+        self.tree("launchd/include")
         self.copy(self.src / "Libsystem/alloc_once_private.h",
                   self.include / "os/alloc_once_private.h")
         for folder, names in PROJECTS.items():

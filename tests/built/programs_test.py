@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Runs each program of programs/ with the libraries that were built, for each processor (bench.py)."""
+"""Runs each program of programs/, and those launchd has for libxpc, with the libraries that were built, for each processor (bench.py)."""
 
 import concurrent.futures
 import os
@@ -13,7 +13,8 @@ class Programs(unittest.TestCase):
     def test_o_fr6_the_functions_answer_as_they_should_on_each_processor(self):
         self.assertTrue(bench.BUILT, "nothing was built")
         jobs = [(processor, source) for processor in bench.BUILT
-                for source in sorted((bench.HERE / "programs").iterdir())]
+                for folder in (bench.HERE / "programs", bench.WORK / "src/launchd/tests/programs")
+                for source in sorted(folder.iterdir())]
 
         def one(job):
             processor, source = job

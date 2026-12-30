@@ -674,13 +674,20 @@ class Libraries:
             *(Unit(root / f"crypto/sha/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in ("sha1dgst", "sha256", "sha512"))]
 
+    def xpc(self):
+        """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""
+        root = self.src / "launchd/libxpc"
+        units = [Unit(path, []) for path in sorted(root.glob("*.[cm]"))]
+        objects = self.b.compile("xpc", units, ["-Os", "-std=gnu17", "-fblocks", "-fno-common",
+                                                *PRIVATE])
+        self.member("xpc", objects, *aliases(root / "aliases", ""))
+
     def services(self):
         """The members Apple does not publish: this repository's own (lib/). Those of a service say
         that it is not there."""
         flags = ["-Os", "-std=gnu17", "-fblocks", "-fno-common", *PRIVATE]
         for name, sources in {
             "corecrypto": "random.c",
-            "xpc": "xpc.c",
             "system_trace": "trace.c",
             "system_sanitizers": "sanitizers.c",
             "system_sandbox": "sandbox.c",
@@ -825,7 +832,7 @@ class Libraries:
         for name, (objects, arguments, version) in self.members.items():
             others = [path for other, path in first.items()
                       if other != name and pathlib.Path(path).exists()]
-            if name == "dispatch":
+            if name in ("dispatch", "xpc"):
                 others.append(str(self.b.first) + "/usr/lib/libobjc.A.dylib")
             self.final(name, objects, f"{SYSTEM}/lib{name}.dylib",
                        [*arguments, "-Wl,-umbrella,System", "-Wl,-dead_strip_dylibs", *others],
@@ -910,7 +917,7 @@ class Libraries:
         for step in (self.crash_info, self.compiler_rt, self.unwind, self.cxxabi, self.cxx,
                      self.system_kernel, self.system_platform, self.system_pthread,
                      self.system_malloc, self.system_c, self.system_darwin, self.small_ones,
-                     self.system_info, self.dispatch, self.system_m, self.services, self.dyld,
+                     self.system_info, self.dispatch, self.xpc, self.system_m, self.services, self.dyld,
                      self.objc, self.umbrella, self.above):
             # One library whose sources are not as expected does not hide what the others say.
             self.generate("build", step.__name__, step)

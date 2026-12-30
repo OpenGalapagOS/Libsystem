@@ -46,7 +46,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | Path | What it is |
 |---|---|
 | `build.py` | fetches, builds and checks |
-| `revision` | the commit of GalapagOS whose pins are used |
+| `revision` | the commit of GalapagOS whose pins are used, and the commit of launchd that `libxpc` is from |
 | `patches/` | the changes to Apple's sources, one folder for each source |
 | `include/`, `lib/` | our own headers and small libraries, for what Apple does not publish |
 | `tools/host.py` | makes mig and the availability headers, which Apple's build takes from its computer |
@@ -55,7 +55,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `tools/libraries.py` | the files and the settings of each library. The files are read from each project's own Xcode project, so a new version brings its own |
 | `tools/macho.py` | makes dyld's kind of file of a linked program, which lld cannot |
 | `tools/check.py` | checks the finished files without starting them |
-| `tests/built/` | calls functions of the finished files in a process of Linux. The kernel's and dyld's answers are the tests' own, so this is no way to run a program |
+| `tests/built/` | calls functions of the finished files, those of launchd's `tests/programs/` for `libxpc` too, in a process of Linux. The kernel's and dyld's answers are the tests' own, so this is no way to run a program |
 | `tools/licences.py` | writes the licences of every source into `licences/`. They go wherever the files go |
 | `undefined.txt` | the names a library is linked with although nothing defines them |
 | `hello/` | the first program |
@@ -73,7 +73,8 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
-| `libxpc`, `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
+| `libxpc` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
+| `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the
 reason.
@@ -88,8 +89,9 @@ reason.
   instructions. The ciphers and `CommonCrypto` are not there yet.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
-- **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` and XPC answer
-  that their server is not there. The real ones come with GalapagOS's launchd.
+- **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` answers that
+  its server is not there. `libxpc` has the values of messages and no connections yet, and finds no service.
+  The real ones come with GalapagOS's launchd.
 - **Host names** are looked up in `/etc/hosts` alone.
 - **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
   published decides what it may change. `lib/dyld_policy.c` decides it from the kernel's code signing
