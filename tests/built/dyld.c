@@ -30,6 +30,7 @@ const char *__progname = "test";
 void _dyld_initializer(void) {}
 dyld_platform_t dyld_get_active_platform(void) { return PLATFORM_MACOS; }
 bool dyld_program_sdk_at_least(dyld_build_version_t version) { return true; }
+bool dyld_program_minos_at_least(dyld_build_version_t version) { return true; }
 bool dyld_sdk_at_least(const struct mach_header *header, dyld_build_version_t version) { return true; }
 uint32_t dyld_get_program_sdk_version(void) { return 0x1a0500; }
 uint32_t dyld_get_program_min_os_version(void) { return 0x1a0500; }
