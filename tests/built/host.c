@@ -119,7 +119,8 @@ static const struct {
 	long value;
 	int size;
 } numbers[] = {
-	{"hw.ncpu", 1, 4}, {"hw.pagesize", 0x4000, 8},
+	{"hw.ncpu", 1, 4}, {"hw.pagesize", 0x4000, 8}, {"hw.logicalcpu", 1, 4}, {"hw.logicalcpu_max", 1, 4},
+	{"hw.memsize", 1l << 33, 8},
 };
 
 // Writes the reply to a message over it. A reply has after its header 8 bytes of the kind of numbers, 0 for
@@ -245,8 +246,8 @@ static int files(int number, unsigned long *a, long *got)
 	int how = (int)a[1] & 3;
 
 	// openat, mkdirat and fstatat of the folder that the test is in ask the same with one more argument before.
-	if ((number == 463 || number == 475 || number == 470) && (int)a[0] == -2) {
-		return files(number == 463 ? 5 : number == 475 ? 136 : a[3] & 0x20 ? 340 : 338, a + 1, got);
+	if ((number == 463 || number == 464 || number == 475 || number == 470) && (int)a[0] == -2) {
+		return files(number <= 464 ? 5 : number == 475 ? 136 : a[3] & 0x20 ? 340 : 338, a + 1, got);
 	}
 	switch (number) {
 	case 5: // open, and the same of a function that cannot be cancelled
@@ -484,11 +485,15 @@ static int files(int number, unsigned long *a, long *got)
 	return 0;
 }
 
+static int second;  // What an answer has beside the first number, or -1.
+
 static long answer(ucontext_t *context, enum kind kind, int number, unsigned long *a, int *error)
 {
 	struct timespec now;
 	long got;
+	int both[2];
 
+	second = -1;
 	*error = 0;
 	if (getenv("BENCH_ASKS")) {
 		fprintf(stderr, "%s %d (%lx, %lx, %lx, %lx, %lx, %lx)\n", kinds[kind], number, a[0], a[1], a[2], a[3],
@@ -533,6 +538,13 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case UNIX << 16 | 47:
 	case UNIX << 16 | 43:
 		return 501;
+	case UNIX << 16 | 42: // pipe
+		*error = pipe(both) < 0;
+		second = *error ? -1 : both[1];
+		return *error ? errno : both[0];
+	case UNIX << 16 | 142: // gethostuuid
+		memset((void *)a[0], 0x5A, 16);
+		return 0;
 	case UNIX << 16 | 327: // issetugid
 		return 0;
 	case UNIX << 16 | 372: // thread_selfid
@@ -660,6 +672,7 @@ static void stopped(int signal, siginfo_t *info, void *given)
 	a[6] = stack[1];
 	a[7] = stack[2];
 	r[REG_RAX] = answer(context, (number >> 24) - 1, number & 0xFFFFFF, a, &error);
+	r[REG_RDX] = second < 0 ? r[REG_RDX] : second;
 	r[REG_EFL] = (r[REG_EFL] & ~1l) | error;
 #else
 	unsigned long long *r = context->uc_mcontext.regs;
@@ -673,6 +686,7 @@ static void stopped(int signal, siginfo_t *info, void *given)
 	enum kind kind = number == (int)0x80000000 ? MACHINE : number < 0 ? MACH : UNIX;
 	r[0] = answer(context, kind, kind == MACHINE ? (int)r[3] : kind == MACH ? -number : number,
 	    (unsigned long *)r, &error);
+	r[1] = second < 0 ? r[1] : (unsigned)second;
 	context->uc_mcontext.pstate = (context->uc_mcontext.pstate & ~(1ul << 29)) | (unsigned long)error << 29;
 #endif
 	PC(context) += ASK;
