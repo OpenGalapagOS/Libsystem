@@ -551,9 +551,14 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return 1;
 	case UNIX << 16 | 366: // bsdthread_register: what the kernel can do, of which nothing is needed
 		return 0;
-	case UNIX << 16 | 500: // getentropy: always the same, so that a run can be repeated
-		memset((void *)a[0], 0x5A, a[1]);
+	case UNIX << 16 | 500: { // getentropy: never the same twice, and the same in every run
+		static unsigned state;
+		for (unsigned long at = 0; at < a[1]; at++) {
+			state = state * 1103515245 + 12345;
+			((unsigned char *)a[0])[at] = state >> 16;
+		}
 		return 0;
+	}
 	case UNIX << 16 | 515: // ulock_wait and ulock_wake: there is one thread
 	case UNIX << 16 | 516:
 		return 0;
