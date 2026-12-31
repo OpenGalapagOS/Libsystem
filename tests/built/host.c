@@ -15,6 +15,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -187,11 +189,14 @@ static int message(int number, unsigned *m)
 	return 1;
 }
 
+static char here[1024];  // The folder that the test is in, below its `/`.
+
 // The files of a test are in a folder of its own, which is `/` to it.
 static const char *place(unsigned long path, char room[PATH_MAX])
 {
 	const char *folder = getenv("BENCH_FILES");
-	snprintf(room, PATH_MAX, "%s/%s", folder ? folder : "/nowhere", (const char *)path);
+	snprintf(room, PATH_MAX, "%s/%s/%s", folder ? folder : "/nowhere", *(const char *)path == '/' ? "" : here,
+	    (const char *)path);
 	return room;
 }
 
@@ -224,6 +229,8 @@ static int theirs_of(int error)
 	case ENAMETOOLONG: return 63;
 	case ENOTEMPTY: return 66;
 	case ELOOP: return 62;
+	case ENODATA: return 93; // an attribute that a file does not have
+	case EOPNOTSUPP: return 45;
 	}
 	return error;
 }
@@ -232,11 +239,15 @@ static int theirs_of(int error)
 static int files(int number, unsigned long *a, long *got)
 {
 	static const int flags[][2] = {{0x4, O_NONBLOCK}, {0x8, O_APPEND}, {0x100, O_NOFOLLOW}, {0x200, O_CREAT},
-	    {0x400, O_TRUNC}, {0x800, O_EXCL}, {0x100000, O_DIRECTORY}, {0x1000000, O_CLOEXEC}};
+	    {0x400, O_TRUNC}, {0x800, O_EXCL}, {0x200000, O_PATH | O_NOFOLLOW}, {0x100000, O_DIRECTORY}, {0x1000000, O_CLOEXEC}};
 	char room[PATH_MAX], other[PATH_MAX], names[1024];
 	struct stat its;
 	int how = (int)a[1] & 3;
 
+	// openat, mkdirat and fstatat of the folder that the test is in ask the same with one more argument before.
+	if ((number == 463 || number == 475 || number == 470) && (int)a[0] == -2) {
+		return files(number == 463 ? 5 : number == 475 ? 136 : a[3] & 0x20 ? 340 : 338, a + 1, got);
+	}
 	switch (number) {
 	case 5: // open, and the same of a function that cannot be cancelled
 	case 398:
@@ -257,6 +268,10 @@ static int files(int number, unsigned long *a, long *got)
 	case 397:
 		*got = write((int)a[0], (void *)a[1], a[2]);
 		return 1;
+	case 121: // writev
+	case 412:
+		*got = writev((int)a[0], (void *)a[1], (int)a[2]);
+		return 1;
 	case 199: // lseek
 		*got = lseek((int)a[0], (long)a[1], (int)a[2]);
 		return 1;
@@ -268,6 +283,15 @@ static int files(int number, unsigned long *a, long *got)
 		return 1;
 	case 340: // lstat
 		*got = told(lstat(place(a[0], room), &its), &its, (void *)a[1]);
+		return 1;
+	case 341: // the same with who may do what beyond the permissions, which is nothing here
+	case 342:
+	case 343:
+		*got = number == 343   ? fstat((int)a[0], &its)
+		       : number == 342 ? lstat(place(a[0], room), &its)
+		                       : stat(place(a[0], room), &its);
+		*got = told(*got, &its, (void *)a[1]);
+		*(unsigned long *)a[3] = 0;
 		return 1;
 	case 345: // statfs and fstatfs: all is on one volume
 	case 346:
@@ -305,8 +329,21 @@ static int files(int number, unsigned long *a, long *got)
 	case 95: // fsync
 		*got = fsync((int)a[0]);
 		return 1;
-	case 92: // fcntl(file, F_GETPATH, where to)
+	case 92: // fcntl(file, what, with), of which one is the path of a file, F_GETPATH
 	case 406:
+		if (a[1] <= 2 || a[1] == 67) { // F_DUPFD, F_GETFD, F_SETFD and F_DUPFD_CLOEXEC
+			*got = fcntl((int)a[0], a[1] == 67 ? F_DUPFD_CLOEXEC : (int)a[1], (int)a[2]);
+			return 1;
+		}
+		if (a[1] == 42) { // F_PREALLOCATE
+			errno = EOPNOTSUPP;
+			*got = -1;
+			return 1;
+		}
+		if (a[1] == 48 || a[1] == 51 || a[1] == 76) { // F_NOCACHE, F_FULLFSYNC and F_SINGLE_WRITER, which change nothing that shows
+			*got = 0;
+			return 1;
+		}
 		if (a[1] == 50) {
 			snprintf(room, sizeof(room), "/proc/self/fd/%d", (int)a[0]);
 			*got = readlink(room, other, sizeof(other) - 1);
@@ -318,6 +355,103 @@ static int files(int number, unsigned long *a, long *got)
 			return 1;
 		}
 		break;
+	case 282: // chmod(path, owner, group, permissions, who may do what beyond them), and of an open file
+	case 283:
+		*got = (int)a[3] == -1 ? 0
+		       : number == 283 ? fchmod((int)a[0], (unsigned)a[3] & 07777)
+		                       : chmod(place(a[0], room), (unsigned)a[3] & 07777);
+		return 1;
+	case 97: // socket and sendto, with which syslog says what nobody is there to hear
+	case 413:
+		errno = EACCES;
+		*got = -1;
+		return 1;
+	case 16: // chown, lchown and fchown
+	case 364:
+	case 123:
+		*got = 0;
+		return 1;
+	case 12: // chdir
+		*got = stat(place(a[0], room), &its) || !realpath(room, other) ? -1 : 0;
+		if (*got == 0 && !S_ISDIR(its.st_mode)) {
+			errno = ENOTDIR;
+			*got = -1;
+		} else if (*got == 0) {
+			snprintf(here, sizeof(here), "%.1000s",
+			    other + (realpath(getenv("BENCH_FILES"), room) ? strlen(room) : 0));
+		}
+		return 1;
+	case 197: // mmap(where, size, how, kind, file, from), of a file
+		*got = (long)mmap(NULL, a[1], (int)a[2], (int)a[3] & 3, (int)a[4], (long)a[5]);
+		return 1;
+	case 234: // getxattr(path, name, value, size, position, options), where an option is not to follow a link
+	case 236: // setxattr
+		snprintf(names, sizeof(names), "user.%.255s", (const char *)a[1]);
+		place(a[0], room);
+		if (number == 236) {
+			*got = (a[5] & 1 ? lsetxattr : setxattr)(room, names, (void *)a[2], a[3], 0);
+		} else {
+			*got = (a[5] & 1 ? lgetxattr : getxattr)(room, names, (void *)a[2], a[3]);
+		}
+		return 1;
+	case 235: // fgetxattr
+	case 237: // fsetxattr
+		snprintf(names, sizeof(names), "user.%.255s", (const char *)a[1]);
+		*got = number == 237 ? fsetxattr((int)a[0], names, (void *)a[2], a[3], 0)
+		                     : fgetxattr((int)a[0], names, (void *)a[2], a[3]);
+		return 1;
+	case 238: // removexattr(path, name, options)
+		snprintf(names, sizeof(names), "user.%.255s", (const char *)a[1]);
+		*got = (a[2] & 1 ? lremovexattr : removexattr)(place(a[0], room), names);
+		return 1;
+	case 240: // listxattr(path, names, size, options), and of an open file: Linux has `user.` before each
+	case 241: {
+		long given = number == 241 ? flistxattr((int)a[0], names, sizeof(names))
+		                           : (a[3] & 1 ? llistxattr : listxattr)(place(a[0], room), names, sizeof(names));
+		*got = given < 0 && errno != EBADF ? given : 0; // An open link has none.
+		for (char *name = names; name < names + given; name += strlen(name) + 1) {
+			if (strncmp(name, "user.", 5)) {
+				continue;
+			}
+			unsigned long size = strlen(name) - 4;
+			if (a[1] && (unsigned long)*got + size <= a[2]) {
+				memcpy((char *)a[1] + *got, name + 5, size);
+			}
+			*got += (long)size;
+		}
+		return 1;
+	}
+	case 221: // setattrlist(path, which, values, size, options), of which it can set the two times
+	case 229: { // and of an open file
+		unsigned which = ((unsigned *)a[1])[1];
+		struct timespec times[] = {{0, UTIME_OMIT}, {0, UTIME_OMIT}};
+		// The time it was made comes first, then the change of its contents, of its attributes, and the last use.
+		for (unsigned one = 0x200, *from = (void *)a[2]; one <= 0x1000; one <<= 1) {
+			if (which & one) {
+				if (one == 0x400 || one == 0x1000) {
+					memcpy(&times[one == 0x400], from, 16);
+				}
+				from += 4;
+			}
+		}
+		*got = number == 229 ? futimens((int)a[0], times) * (errno != EBADF) // An open link takes none.
+		                     : utimensat(AT_FDCWD, place(a[0], room), times, a[4] & 1 ? AT_SYMLINK_NOFOLLOW : 0);
+		return 1;
+	}
+	case 34: // chflags and fchflags, of which no flag stays
+	case 35:
+		*got = 0;
+		return 1;
+	case 220: // getattrlist, clonefileat and ffsctl, as on a volume that has none of these
+	case 245:
+	case 462:
+	case 228:
+		errno = EOPNOTSUPP;
+		*got = -1;
+		return 1;
+	case 488: // renameatx_np(folder, from, folder, to, options), of which one is that nothing may be at `to`
+		*got = syscall(SYS_renameat2, AT_FDCWD, place(a[1], room), AT_FDCWD, place(a[3], other), a[4] & 4 ? 1 : 0);
+		return 1;
 	case 10: // unlink
 		*got = unlink(place(a[0], room));
 		return 1;
