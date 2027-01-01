@@ -189,6 +189,14 @@ static int message(int number, unsigned *m)
 		m[9] = 8;
 		memcpy(m + 10, priorities, sizeof(priorities));
 		m[1] = 40 + sizeof(priorities);
+	} else if (number == 3419) { // semaphore_destroy, whose port comes before its numbers
+		pthread_mutex_lock(&lock);
+		if (thing(m[7])) {
+			unmade(thing(m[7]));
+		}
+		pthread_mutex_unlock(&lock);
+		m[8] = 0;
+		m[1] = 36;
 	} else if (number == 1000) { // clock_get_time: seconds and nanoseconds
 		m[8] = 0;
 		m[9] = (unsigned)(ticks() / 1000000000);
