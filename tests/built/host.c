@@ -390,6 +390,9 @@ static int files(int number, unsigned long *a, long *got)
 			*got = 0;
 		}
 		return 1;
+	case 285: // settid: a thread works as another user, who may do the same as the first here
+		*got = 0;
+		return 1;
 	case 194: // getrlimit, and setrlimit: there is no limit that matters here
 	case 195:
 		if (number == 194) {
