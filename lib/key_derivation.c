@@ -32,7 +32,7 @@ int ccpbkdf2_hmac(const struct ccdigest_info *di,
 
 	size_t hlen = di->output_size;
 	size_t bsize = di->block_size;
-	size_t ssize = di->state_size;
+	size_t ssize = ccdigest_di_size(di);
 	unsigned char *out = (unsigned char *)dk;
 	unsigned char u[hlen];
 	unsigned char t[hlen];

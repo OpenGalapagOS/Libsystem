@@ -675,8 +675,9 @@ class Libraries:
         its names stay inside: many programs bring an OpenSSL of their own."""
         root = self.src / "openssl"
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
+        # dyld has no __memset_chk.
         return [
-            self.own("digest.c", "-std=gnu17", *inside),
+            self.own("digest.c", "-std=gnu17", "-D_FORTIFY_SOURCE=0", *inside),
             *(Unit(root / f"crypto/sha/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in ("sha1dgst", "sha256", "sha512"))]
 
@@ -686,10 +687,12 @@ class Libraries:
         root = self.src / "openssl"
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
         return [
-            self.own("digest_old.c", "-std=gnu17", *inside), self.own("hmac.c", "-std=gnu17"),
+            self.own("digest_old.c", "-std=gnu17", *inside), self.own("digest_sha3.c", "-std=gnu17", *inside),
+            self.own("hmac.c", "-std=gnu17"),
             self.own("clear.c", "-std=gnu17"), self.own("key_derivation.c", "-std=gnu17"),
             *(Unit(root / f"crypto/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
-              for name in ("md2/md2_dgst", "md4/md4_dgst", "md5/md5_dgst", "ripemd/rmd_dgst"))]
+              for name in """md2/md2_dgst md4/md4_dgst md5/md5_dgst ripemd/rmd_dgst sha/keccak1600
+              sha/sha3""".split())]
 
     def ciphers(self):
         """The ciphers and their modes, for CommonCrypto alone. They stand in no list of dyld's either."""
