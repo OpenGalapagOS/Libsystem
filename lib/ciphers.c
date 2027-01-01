@@ -66,10 +66,23 @@ static int ecb_init(const struct cipher_desc *desc, int decrypt, ccecb_ctx *ctx,
 	return (decrypt ? desc->dec_init : desc->enc_init)(bc->ks, key_len, key);
 }
 
+static const struct cipher_desc aes_desc;
+
 static int ecb_crypt(const ccecb_ctx *ctx, int decrypt, size_t nblocks,
 	const void *in, void *out)
 {
 	const struct block_ctx *bc = (const struct block_ctx *)ctx;
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (bc->desc == &aes_desc && aes_hw_available()) {
+		if (decrypt)
+			aes_ni_ecb_decrypt_blocks((const AES_KEY *)bc->ks, nblocks,
+				(const unsigned char *)in, (unsigned char *)out);
+		else
+			aes_ni_ecb_encrypt_blocks((const AES_KEY *)bc->ks, nblocks,
+				(const unsigned char *)in, (unsigned char *)out);
+		return CCERR_OK;
+	}
+#endif
 	size_t bs = bc->desc->block_size;
 	block_fn fn = decrypt ? bc->desc->dec_block : bc->desc->enc_block;
 	const unsigned char *src = (const unsigned char *)in;
@@ -86,8 +99,6 @@ static int cbc_init(const struct cipher_desc *desc, int decrypt, cccbc_ctx *ctx,
 	bc->desc = desc;
 	return (decrypt ? desc->dec_init : desc->enc_init)(bc->ks, key_len, key);
 }
-
-static const struct cipher_desc aes_desc;
 
 static int cbc_encrypt(const cccbc_ctx *ctx, cccbc_iv *ivp, size_t nblocks,
 	const void *in, void *out)
@@ -219,8 +230,25 @@ static int ctr_crypt(ccctr_ctx *ctx, size_t nbytes, const void *in, void *out)
 	size_t bs = sc->desc->block_size;
 	const unsigned char *src = (const unsigned char *)in;
 	unsigned char *dst = (unsigned char *)out;
+	size_t i = 0;
 
-	for (size_t i = 0; i < nbytes; i++) {
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (sc->desc == &aes_desc && aes_hw_available()) {
+		// Consume any partial keystream block first.
+		while (i < nbytes && sc->pos != 0) {
+			dst[i] = src[i] ^ sc->buf[sc->pos];
+			sc->pos = (sc->pos + 1) & 15;
+			i++;
+		}
+		size_t rem = nbytes - i;
+		if (rem >= 16) {
+			size_t nblocks = rem / 16;
+			aes_ni_ctr_blocks((const AES_KEY *)sc->ks, sc->iv, nblocks, src + i, dst + i, 0);
+			i += nblocks * 16;
+		}
+	}
+#endif
+	for (; i < nbytes; i++) {
 		if (sc->pos == 0) {
 			sc->desc->enc_block(sc->ks, sc->iv, sc->buf);
 			ctr_increment(sc->iv, bs);
