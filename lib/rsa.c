@@ -1277,7 +1277,7 @@ int ccrsa_verify_pkcs1v15_digest(ccrsa_pub_ctx_t key, const uint8_t *oid,
 	uint8_t *fault_canary)
 {
 	if (fault_canary)
-		memset(fault_canary, 0, sizeof(CCRSA_PKCS1_FAULT_CANARY));
+		memset(fault_canary, 0, 8);
 	if (!key || !digest || !sig)
 		return CCERR_INVALID_SIGNATURE;
 	size_t k = ccn_write_uint_size(key->n, key->m);
@@ -1311,7 +1311,7 @@ int ccrsa_verify_pkcs1v15_digest(ccrsa_pub_ctx_t key, const uint8_t *oid,
 	free(exp);
 	if (ok) {
 		if (fault_canary)
-			memcpy(fault_canary, CCRSA_PKCS1_FAULT_CANARY, sizeof(CCRSA_PKCS1_FAULT_CANARY));
+			memcpy(fault_canary, CCRSA_PKCS1_FAULT_CANARY, 8);
 		return CCERR_VALID_SIGNATURE;
 	}
 	return CCERR_INVALID_SIGNATURE;
@@ -1384,7 +1384,7 @@ int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t key, const struct ccdigest_info *di,
 	size_t sig_len, const uint8_t *sig, size_t salt_len, uint8_t *fault_canary)
 {
 	if (fault_canary)
-		memset(fault_canary, 0, sizeof(CCRSA_PSS_FAULT_CANARY));
+		memset(fault_canary, 0, 8);
 	if (!key || !di || !mgf_di || !digest || !sig)
 		return CCERR_INVALID_SIGNATURE;
 	size_t mod_bits = ccn_bitlen(key->n, key->m);
@@ -1438,7 +1438,7 @@ int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t key, const struct ccdigest_info *di,
 	free(hp);
 	if (ok) {
 		if (fault_canary)
-			memcpy(fault_canary, CCRSA_PSS_FAULT_CANARY, sizeof(CCRSA_PSS_FAULT_CANARY));
+			memcpy(fault_canary, CCRSA_PSS_FAULT_CANARY, 8);
 		return CCERR_VALID_SIGNATURE;
 	}
 	return CCERR_INVALID_SIGNATURE;
