@@ -28,6 +28,9 @@ import macho  # noqa: E402
 from processors import PROCESSORS  # noqa: E402
 
 WORK = pathlib.Path(os.environ.get("LIBSYSTEM_WORK") or TOP / ".scratch/work").resolve()
+# Where the base was built, with its sources. Another repository that tests its own files with this bench has them in
+# its WORK, and names the base's here.
+BASE = pathlib.Path(os.environ.get("LIBSYSTEM_BASE") or WORK).resolve()
 BUILT = [name for name in PROCESSORS if (WORK / name / "root/usr/lib/libSystem.B.dylib").exists()]
 HOST = {
     "x86_64": (["cc", "-static"], []),
@@ -274,13 +277,13 @@ def compiled(processor, source, folder, *flags):
     libraries = []
     if source.name in SERVICES:
         # The service's first file is in the test, which begins it. The others are as they were built.
-        made, (name, first, *places) = WORK / processor / "obj", SERVICES[source.name]
+        made, (name, first, *places) = BASE / processor / "obj", SERVICES[source.name]
         libraries = [*(item for item in sorted((made / name).glob("*.o")) if first not in item.name),
                      made / "libcrash_info.a"]
-        flags = (*flags, "-I", WORK, f"--embed-dir={WORK}", *(flag for place in places for flag in ("-I", WORK / place)),
-                 "-I", made / "made/notify")
+        flags = (*flags, "-I", BASE, f"--embed-dir={BASE}", "-I", made / "made/notify",
+                 *(flag for place in places for flag in ("-I", BASE / place)))
     if source.name in WITH_SOURCES:
-        flags = (*flags, "-I", WORK, *WITH_SOURCES[source.name][processor])
+        flags = (*flags, "-I", BASE, *WITH_SOURCES[source.name][processor])
     if source.suffix == ".cpp":
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
         libraries.append(root / "usr/lib/libc++.1.dylib")
