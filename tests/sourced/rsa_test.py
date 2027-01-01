@@ -193,7 +193,7 @@ int main(int argc, char **argv)
         if (ccrsa_import_priv(&fk, priv_len, priv_der) != 0) return 4;
         ccdigest(di, msg_len, msg, digest);
         if (strcmp(op, "sign_v15") == 0) {
-            if (ccrsa_sign_pkcs1v15(&fk, NULL, sizeof(digest), digest, &sig_len, sig) != 0) return 5;
+            if (ccrsa_sign_pkcs1v15(&fk, di->oid, sizeof(digest), digest, &sig_len, sig) != 0) return 5;
         } else {
             if (ccrsa_sign_pss(&fk, di, di, 32, NULL, sizeof(digest), digest, &sig_len, sig) != 0) return 5;
         }
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
         ccdigest(di, msg_len, msg, digest);
         int rc;
         if (strcmp(op, "verify_v15") == 0) {
-            rc = ccrsa_verify_pkcs1v15_digest(&fk.pub, NULL, sizeof(digest), digest, sig_len, sig, canary);
+            rc = ccrsa_verify_pkcs1v15_digest(&fk.pub, di->oid, sizeof(digest), digest, sig_len, sig, canary);
             if (rc == 0 && cc_cmp_safe(16, canary, CCRSA_PKCS1_FAULT_CANARY) != 0) rc = -1;
         } else {
             rc = ccrsa_verify_pss_digest(&fk.pub, di, di, sizeof(digest), digest, sig_len, sig, 32, canary);
@@ -257,6 +257,28 @@ int main(int argc, char **argv)
         ct[ct_len - 1] ^= 0x01;
         pt_len = sizeof(pt);
         if (ccrsa_decrypt_oaep(&fk, di, &pt_len, pt, ct_len, ct, 3, (const uint8_t *)"tag") == 0) return 11;
+
+        /* Signatures, with lengths of the modulus on both sides of a byte: one changed bit, another digest, another salt */
+        static const size_t bits[] = {1024, 1025, 1031};
+        for (size_t b = 0; b < sizeof(bits) / sizeof(bits[0]); b++) {
+            uint8_t digest[32] = {1, 2, 3}, sig[256], canary[CCRSA_CANARY_SIZE];
+            size_t sig_len = sizeof(sig);
+            if (ccrsa_generate_key(bits[b], &fk, sizeof(e), e, NULL) != 0) return 12;
+            if (ccrsa_sign_pss(&fk, di, di, 32, NULL, 32, digest, &sig_len, sig) != 0) return 13;
+            if (ccrsa_verify_pss_digest(&fk.pub, di, di, 32, digest, sig_len, sig, 32, canary) != 0) return 14;
+            if (ccrsa_verify_pss_digest(&fk.pub, di, di, 32, digest, sig_len, sig, 31, canary) == 0) return 15;
+            if (ccrsa_verify_pss_digest(&fk.pub, di, di, 32, digest, sig_len, sig, (size_t)-34, canary) == 0) return 16;
+            if (ccrsa_sign_pss(&fk, di, di, (size_t)-34, NULL, 32, digest, &sig_len, sig) == 0) return 17;
+            sig[sig_len / 2] ^= 0x10;
+            if (ccrsa_verify_pss_digest(&fk.pub, di, di, 32, digest, sig_len, sig, 32, canary) == 0) return 18;
+            sig_len = sizeof(sig);
+            if (ccrsa_sign_pkcs1v15(&fk, di->oid, 32, digest, &sig_len, sig) != 0) return 19;
+            if (ccrsa_verify_pkcs1v15_digest(&fk.pub, di->oid, 32, digest, sig_len, sig, canary) != 0) return 20;
+            if (ccrsa_verify_pkcs1v15_digest(&fk.pub, ccsha224_di()->oid, 32, digest, sig_len, sig, canary) == 0) return 21;
+            if (ccrsa_verify_pkcs1v15_digest(&fk.pub, NULL, 32, digest, sig_len, sig, canary) == 0) return 22;
+            digest[31] ^= 1;
+            if (ccrsa_verify_pkcs1v15_digest(&fk.pub, di->oid, 32, digest, sig_len, sig, canary) == 0) return 23;
+        }
         return 0;
     }
 
@@ -345,7 +367,7 @@ class RSATest(unittest.TestCase):
         )
         cls.cc_test = cls.tmp / "cc_rsa_test"
         cc_flags = [
-            "cc", "-O2", "-Wno-deprecated-declarations",
+            "cc", "-O2", "-fstack-protector-strong", "-Wno-deprecated-declarations",
             "-DCCRSA=1", "-DCCBIGNUM=1",
             "-D__printflike(a,b)=",
             "-D__unused=__attribute__((unused))",

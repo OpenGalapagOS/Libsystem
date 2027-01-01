@@ -50,8 +50,14 @@ static inline size_t ccrsa_full_ctx_size(size_t size)
 	return sizeof(struct ccrsa_full_ctx);
 }
 
-#define CCRSA_PKCS1_FAULT_CANARY ((const uint8_t *)"ccrsa_pkcs1_ok!!")
-#define CCRSA_PSS_FAULT_CANARY   ((const uint8_t *)"ccrsa_pss_ok!!!!")
+/* Written beside a yes. Arrays, not pointers: the caller makes room with sizeof. */
+#define CCRSA_CANARY_SIZE 16
+static const uint8_t CCRSA_PKCS1_FAULT_CANARY[CCRSA_CANARY_SIZE] __attribute__((unused)) = {
+	'c', 'c', 'r', 's', 'a', '_', 'p', 'k', 'c', 's', '1', '_', 'o', 'k', '!', '!'
+};
+static const uint8_t CCRSA_PSS_FAULT_CANARY[CCRSA_CANARY_SIZE] __attribute__((unused)) = {
+	'c', 'c', 'r', 's', 'a', '_', 'p', 's', 's', '_', 'o', 'k', '!', '!', '!', '!'
+};
 
 #ifdef __cplusplus
 extern "C" {

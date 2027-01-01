@@ -283,72 +283,28 @@ static int mgf1(const struct ccdigest_info *di, const uint8_t *seed, size_t seed
 	return 0;
 }
 
-/* RFC 8017 Section 9.2 Table 1 DigestInfo DER prefixes. */
-static const uint8_t kDI_SHA1[] = {
-	0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
-};
-static const uint8_t kDI_SHA224[] = {
-	0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04,
-	0x05, 0x00, 0x04, 0x1c
-};
-static const uint8_t kDI_SHA256[] = {
-	0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-	0x05, 0x00, 0x04, 0x20
-};
-static const uint8_t kDI_SHA384[] = {
-	0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02,
-	0x05, 0x00, 0x04, 0x30
-};
-static const uint8_t kDI_SHA512[] = {
-	0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03,
-	0x05, 0x00, 0x04, 0x40
-};
+/*
+ * What stands before a digest in a signature (RFC 8017, 9.2): SEQUENCE { SEQUENCE { oid, NULL }, OCTET STRING }.
+ * The oid is DER, so it says itself how long it is. Nothing in it reaches 128 bytes.
+ */
+#define DIGEST_INFO_MAX 32
 
-static const uint8_t *lookup_digest_info(const uint8_t *oid, size_t digest_len, size_t *out_len)
+static size_t digest_info(const uint8_t *oid, size_t digest_len, uint8_t out[DIGEST_INFO_MAX])
 {
-	if (oid) {
-		if (memcmp(oid, kDI_SHA1 + 6, 5) == 0 && digest_len == 20) {
-			*out_len = sizeof(kDI_SHA1);
-			return kDI_SHA1;
-		}
-		if (memcmp(oid, kDI_SHA224 + 6, 9) == 0 && digest_len == 28) {
-			*out_len = sizeof(kDI_SHA224);
-			return kDI_SHA224;
-		}
-		if (memcmp(oid, kDI_SHA256 + 6, 9) == 0 && digest_len == 32) {
-			*out_len = sizeof(kDI_SHA256);
-			return kDI_SHA256;
-		}
-		if (memcmp(oid, kDI_SHA384 + 6, 9) == 0 && digest_len == 48) {
-			*out_len = sizeof(kDI_SHA384);
-			return kDI_SHA384;
-		}
-		if (memcmp(oid, kDI_SHA512 + 6, 9) == 0 && digest_len == 64) {
-			*out_len = sizeof(kDI_SHA512);
-			return kDI_SHA512;
-		}
-		return NULL;
-	}
-	/* Fallback when ccdigest_info.oid is NULL in this repo's digest tables. */
-	switch (digest_len) {
-	case 20:
-		*out_len = sizeof(kDI_SHA1);
-		return kDI_SHA1;
-	case 28:
-		*out_len = sizeof(kDI_SHA224);
-		return kDI_SHA224;
-	case 32:
-		*out_len = sizeof(kDI_SHA256);
-		return kDI_SHA256;
-	case 48:
-		*out_len = sizeof(kDI_SHA384);
-		return kDI_SHA384;
-	case 64:
-		*out_len = sizeof(kDI_SHA512);
-		return kDI_SHA512;
-	default:
-		return NULL;
-	}
+	size_t oid_len;
+	if (!oid || oid[0] != 0x06 || oid[1] > DIGEST_INFO_MAX - 10 || digest_len > 64)
+		return 0;
+	oid_len = (size_t)oid[1] + 2;
+	out[0] = 0x30;
+	out[1] = (uint8_t)(2 + oid_len + 2 + 2 + digest_len);
+	out[2] = 0x30;
+	out[3] = (uint8_t)(oid_len + 2);
+	memcpy(out + 4, oid, oid_len);
+	out[4 + oid_len] = 0x05;
+	out[5 + oid_len] = 0x00;
+	out[6 + oid_len] = 0x04;
+	out[7 + oid_len] = (uint8_t)digest_len;
+	return 8 + oid_len;
 }
 
 /* ---- Minimal strict ASN.1 DER helpers for PKCS#1 RSAPublicKey / RSAPrivateKey ---- */
@@ -506,6 +462,9 @@ static int populate_crt_from_pq(ccrsa_full_ctx_t fk, const BIGNUM *p_in, const B
 		goto out;
 	BN_set_flags(p, BN_FLG_CONSTTIME);
 	BN_set_flags(q, BN_FLG_CONSTTIME);
+	BN_set_flags(p1, BN_FLG_CONSTTIME);
+	BN_set_flags(q1, BN_FLG_CONSTTIME);
+	BN_set_flags(phi, BN_FLG_CONSTTIME);
 	BN_set_flags(d, BN_FLG_CONSTTIME);
 	BN_set_flags(dp, BN_FLG_CONSTTIME);
 	BN_set_flags(dq, BN_FLG_CONSTTIME);
@@ -654,6 +613,7 @@ int ccrsa_recover_priv(ccrsa_full_ctx_t fk,
 		goto out;
 	if (!BN_copy(r, k))
 		goto out;
+	BN_set_flags(r, BN_FLG_CONSTTIME);
 	while (!BN_is_odd(r) && !BN_is_zero(r)) {
 		if (!BN_rshift1(r, r))
 			goto out;
@@ -1356,7 +1316,7 @@ int ccrsa_sign_pkcs1v15(ccrsa_full_ctx_t key, const uint8_t *oid,
 	size_t *sig_len, uint8_t *sig)
 {
 	size_t k, di_len = 0, t_len;
-	const uint8_t *di_prefix;
+	uint8_t di_prefix[DIGEST_INFO_MAX];
 	uint8_t em[CCRSA_MAX_BYTES];
 	cc_unit buf[CCRSA_MAX_UNITS];
 	int rc = -1;
@@ -1366,8 +1326,8 @@ int ccrsa_sign_pkcs1v15(ccrsa_full_ctx_t key, const uint8_t *oid,
 	k = (cczp_bitlen(&key->pub.zm) + 7) / 8;
 	if (k > sizeof(em) || *sig_len < k)
 		return -1;
-	di_prefix = lookup_digest_info(oid, digest_len, &di_len);
-	if (!di_prefix)
+	di_len = digest_info(oid, digest_len, di_prefix);
+	if (di_len == 0)
 		return -1;
 	t_len = di_len + digest_len;
 	if (k < t_len + 11)
@@ -1398,20 +1358,20 @@ int ccrsa_verify_pkcs1v15_digest(ccrsa_pub_ctx_t key, const uint8_t *oid,
 	size_t sig_len, const uint8_t *sig, uint8_t *valid_canary)
 {
 	size_t k, di_len = 0, t_len;
-	const uint8_t *di_prefix;
+	uint8_t di_prefix[DIGEST_INFO_MAX];
 	uint8_t em[CCRSA_MAX_BYTES], expected[CCRSA_MAX_BYTES];
 	cc_unit buf[CCRSA_MAX_UNITS];
 	int rc = CCERR_INVALID_SIGNATURE;
 
 	if (valid_canary)
-		memset(valid_canary, 0, 16);
+		memset(valid_canary, 0, CCRSA_CANARY_SIZE);
 	if (!key || !digest || !sig)
 		return CCERR_INVALID_SIGNATURE;
 	k = (cczp_bitlen(&key->zm) + 7) / 8;
 	if (k > sizeof(em) || sig_len != k)
 		return CCERR_INVALID_SIGNATURE;
-	di_prefix = lookup_digest_info(oid, digest_len, &di_len);
-	if (!di_prefix)
+	di_len = digest_info(oid, digest_len, di_prefix);
+	if (di_len == 0)
 		return CCERR_INVALID_SIGNATURE;
 	t_len = di_len + digest_len;
 	if (k < t_len + 11)
@@ -1432,7 +1392,7 @@ int ccrsa_verify_pkcs1v15_digest(ccrsa_pub_ctx_t key, const uint8_t *oid,
 
 	if (cc_cmp_safe(k, em, expected) == 0) {
 		if (valid_canary)
-			memcpy(valid_canary, CCRSA_PKCS1_FAULT_CANARY, 16);
+			memcpy(valid_canary, CCRSA_PKCS1_FAULT_CANARY, CCRSA_CANARY_SIZE);
 		rc = CCERR_VALID_SIGNATURE;
 	}
 	cc_clear(sizeof(em), em);
@@ -1466,7 +1426,7 @@ int ccrsa_sign_pss(ccrsa_full_ctx_t key,
 		return -1;
 	if (em_len > sizeof(em) || *sig_len < (mod_bits + 7) / 8)
 		return -1;
-	if (em_len < h_len + salt_len + 2)
+	if (salt_len > em_len || em_len < h_len + salt_len + 2)
 		return -1;
 
 	db_len = em_len - h_len - 1;
@@ -1531,7 +1491,7 @@ int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t key,
 	int rc = CCERR_INVALID_SIGNATURE;
 
 	if (valid_canary)
-		memset(valid_canary, 0, 16);
+		memset(valid_canary, 0, CCRSA_CANARY_SIZE);
 	if (!key || !hash_di || !mgf_di || !h_data || !sig)
 		return CCERR_INVALID_SIGNATURE;
 	mod_bits = cczp_bitlen(&key->zm);
@@ -1540,12 +1500,15 @@ int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t key,
 		return CCERR_INVALID_SIGNATURE;
 	em_bits = mod_bits - 1;
 	em_len = (em_bits + 7) / 8;
-	if (em_len > sizeof(em) || em_len < h_len + salt_len + 2)
+	if (em_len > sizeof(em) || salt_len > em_len || em_len < h_len + salt_len + 2)
 		return CCERR_INVALID_SIGNATURE;
 
 	if (ccn_read_uint(key->zm.n, buf, sig_len, sig) != 0)
 		return CCERR_INVALID_SIGNATURE;
 	if (ccrsa_pub_crypt(key, buf, buf) != 0)
+		return CCERR_INVALID_SIGNATURE;
+	/* One byte shorter than the modulus where that has a bit over: what doesn't fit is no signature. */
+	if (ccn_write_uint_size(key->zm.n, buf) > em_len)
 		return CCERR_INVALID_SIGNATURE;
 	ccn_write_uint_padded(key->zm.n, buf, em_len, em);
 
@@ -1582,7 +1545,7 @@ int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t key,
 
 	if (cc_cmp_safe(h_len, h_prime, em + db_len) == 0) {
 		if (valid_canary)
-			memcpy(valid_canary, CCRSA_PSS_FAULT_CANARY, 16);
+			memcpy(valid_canary, CCRSA_PSS_FAULT_CANARY, CCRSA_CANARY_SIZE);
 		rc = CCERR_VALID_SIGNATURE;
 	}
 out:
