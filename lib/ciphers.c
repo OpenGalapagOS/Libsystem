@@ -20,6 +20,7 @@
 #include <openssl/rc4.h>
 #include <stdint.h>
 #include <string.h>
+#include "aes_hw.h"
 
 #define MAX_BLOCK_SIZE 16
 
@@ -86,10 +87,19 @@ static int cbc_init(const struct cipher_desc *desc, int decrypt, cccbc_ctx *ctx,
 	return (decrypt ? desc->dec_init : desc->enc_init)(bc->ks, key_len, key);
 }
 
+static const struct cipher_desc aes_desc;
+
 static int cbc_encrypt(const cccbc_ctx *ctx, cccbc_iv *ivp, size_t nblocks,
 	const void *in, void *out)
 {
 	const struct block_ctx *bc = (const struct block_ctx *)ctx;
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (bc->desc == &aes_desc && aes_hw_available()) {
+		aes_ni_cbc_encrypt((const AES_KEY *)bc->ks, (unsigned char *)ivp, nblocks,
+			(const unsigned char *)in, (unsigned char *)out);
+		return CCERR_OK;
+	}
+#endif
 	size_t bs = bc->desc->block_size;
 	unsigned char *iv = (unsigned char *)ivp;
 	const unsigned char *src = (const unsigned char *)in;
@@ -108,6 +118,13 @@ static int cbc_decrypt(const cccbc_ctx *ctx, cccbc_iv *ivp, size_t nblocks,
 	const void *in, void *out)
 {
 	const struct block_ctx *bc = (const struct block_ctx *)ctx;
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (bc->desc == &aes_desc && aes_hw_available()) {
+		aes_ni_cbc_decrypt((const AES_KEY *)bc->ks, (unsigned char *)ivp, nblocks,
+			(const unsigned char *)in, (unsigned char *)out);
+		return CCERR_OK;
+	}
+#endif
 	size_t bs = bc->desc->block_size;
 	unsigned char *iv = (unsigned char *)ivp;
 	const unsigned char *src = (const unsigned char *)in;
@@ -249,10 +266,22 @@ static int aes_dec_init(void *ks, size_t key_len, const void *key)
 }
 static void aes_enc_block(const void *ks, const unsigned char *in, unsigned char *out)
 {
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) {
+		aes_ni_enc_block((const AES_KEY *)ks, in, out);
+		return;
+	}
+#endif
 	AES_encrypt(in, out, ks);
 }
 static void aes_dec_block(const void *ks, const unsigned char *in, unsigned char *out)
 {
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) {
+		aes_ni_dec_block((const AES_KEY *)ks, in, out);
+		return;
+	}
+#endif
 	AES_decrypt(in, out, ks);
 }
 static const struct cipher_desc aes_desc = {
