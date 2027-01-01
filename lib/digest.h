@@ -89,7 +89,7 @@
 	const struct ccdigest_info name##_di = \
 		DIGEST_INFO(name, context, output, state_size, block, oid, initial, compress);
 
-/* For the two CommonCrypto takes the address of instead of calling (ccmd2.h, ccripemd.h). */
+/* For those CommonCrypto takes the address of instead of calling (ccmd2.h, ccmd4.h, ccripemd.h). */
 #define DIGEST_OBJECT(name, openssl, context, output, state_size, block, nbits_size, md_len, \
 		oid, initial, compress) \
 	DIGEST_PACK(name, context, state_size, block, nbits_size, md_len) \

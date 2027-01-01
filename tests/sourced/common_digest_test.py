@@ -110,7 +110,7 @@ void init_globals(void *g)
 
 	memset(globals->digest_info, 0, sizeof(globals->digest_info));
 	globals->digest_info[kCCDigestMD2] = &ccmd2_di;
-	globals->digest_info[kCCDigestMD4] = ccmd4_di();
+	globals->digest_info[kCCDigestMD4] = &ccmd4_di;
 	globals->digest_info[kCCDigestMD5] = ccmd5_di();
 	globals->digest_info[kCCDigestRMD160] = &ccrmd160_di;
 	globals->digest_info[kCCDigestSHA1] = ccsha1_di();
@@ -267,6 +267,8 @@ PUBLISHED = {
 class CommonDigest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not (COMMON / "lib").is_dir():
+            raise unittest.SkipTest("CommonCrypto's source is not here")
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
