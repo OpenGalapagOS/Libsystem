@@ -257,9 +257,9 @@ class Bench:
 
 
 # The tests that have one of the system's services in them: its objects, its first file, and where its headers are.
-SERVICES = {"notifications": ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")}
+SERVICES = {"notifications.c": ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")}
 # The tests that take a source of the system, and what they ask of the compiler for each processor.
-WITH_SOURCES = {"signed_blocks": {"arm64": ("-mcpu=apple-a12", "-Xclang", "-fptrauth-intrinsics"), "x86_64": ()}}
+WITH_SOURCES = {"signed_blocks.c": {"arm64": ("-mcpu=apple-a12", "-Xclang", "-fptrauth-intrinsics"), "x86_64": ()}}
 
 
 def compiled(processor, source, folder, *flags):
@@ -271,15 +271,15 @@ def compiled(processor, source, folder, *flags):
                            "-print-prog-name=clang"], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
     target = pathlib.Path(folder) / f"{processor}.dylib"
     libraries = []
-    if source.stem in SERVICES:
+    if source.name in SERVICES:
         # The service's first file is in the test, which begins it. The others are as they were built.
-        made, (name, first, *places) = WORK / processor / "obj", SERVICES[source.stem]
+        made, (name, first, *places) = WORK / processor / "obj", SERVICES[source.name]
         libraries = [*(item for item in sorted((made / name).glob("*.o")) if first not in item.name),
                      made / "libcrash_info.a"]
         flags = (*flags, "-I", WORK, f"--embed-dir={WORK}", *(flag for place in places for flag in ("-I", WORK / place)),
                  "-I", made / "made/notify")
-    if source.stem in WITH_SOURCES:
-        flags = (*flags, "-I", WORK, *WITH_SOURCES[source.stem][processor])
+    if source.name in WITH_SOURCES:
+        flags = (*flags, "-I", WORK, *WITH_SOURCES[source.name][processor])
     if source.suffix == ".cpp":
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
         libraries.append(root / "usr/lib/libc++.1.dylib")
