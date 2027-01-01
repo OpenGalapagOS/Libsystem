@@ -38,25 +38,43 @@ static void set_thread(unsigned long at) { syscall(SYS_arch_prctl, 0x1001, at); 
 #define FRAME(c) ((c)->uc_mcontext.regs[29])
 #define ASK 4
 #define BEFORE(c) ((c)->uc_mcontext.regs[30])
-// Linux's own library has this register too, so it is changed on each way in and out.
-static unsigned long own, theirs;
-static void set_thread(unsigned long at) { theirs = at; }
-#define ENTER() __asm__ volatile("msr tpidr_el0, %0" : : "r"(own))
-#define LEAVE() __asm__ volatile("msr tpidr_el0, %0" : : "r"(theirs))
+// Linux's own library has this register too, so it is changed on each way in and out. What it was is at the
+// start of the stack that signals have, which each thread has one of.
+struct registers {
+	unsigned long own, theirs;
+};
+#define SIZE_OF_STACK (1ul << 16)
+static struct registers *kept(void)
+{
+	return (struct registers *)((unsigned long)__builtin_frame_address(0) & ~(SIZE_OF_STACK - 1));
+}
+static __thread struct registers *mine;
+static void set_thread(unsigned long at) { mine->theirs = at; }
+#define ENTER() __asm__ volatile("msr tpidr_el0, %0" : : "r"(kept()->own))
+#define LEAVE() __asm__ volatile("msr tpidr_el0, %0" : : "r"(kept()->theirs))
 #endif
+
+// Gives the thread a stack for its signals.
+static void prepare(void)
+{
+	char *stack = aligned_alloc(1 << 16, 1 << 16);
+#if !defined(__x86_64__)
+	mine = (struct registers *)stack;
+	__asm__("mrs %0, tpidr_el0" : "=r"(mine->own));
+#endif
+	sigaltstack(&(stack_t){.ss_sp = stack, .ss_size = 1 << 16}, NULL);
+}
+
+#include "kernel.h"
 
 // What each library says of why it stops (its crash annotations).
 static unsigned long *said[64];
 static int sayers;
 
-static void end(ucontext_t *context, const char *form, ...)
+static void tell(ucontext_t *context, const char *form, va_list list)
 {
 	char text[4096];
-	va_list list;
-
-	va_start(list, form);
 	int size = vsnprintf(text, sizeof(text) - 512, form, list);
-	va_end(list);
 	size += snprintf(text + size, sizeof(text) - size, "\n  at <%lx>\n  after <%lx>\n",
 	    (unsigned long)PC(context), (unsigned long)BEFORE(context));
 	for (int one = 0; one < sayers; one++) {
@@ -86,7 +104,38 @@ static void end(ucontext_t *context, const char *form, ...)
 		frame = (unsigned long *)copy[0];
 	}
 	if (write(2, text, size)) {}
+}
+
+static void end(ucontext_t *context, const char *form, ...)
+{
+	va_list list;
+
+	va_start(list, form);
+	tell(context, form, list);
 	_exit(99);
+}
+
+// The threads that ask for something now. They are told of when a test waits for what never comes.
+static ucontext_t *asking[256];
+static __thread ucontext_t **its_place;
+static void late(int signal)
+{
+	if (write(2, "it takes too long\n", 18)) {}
+	for (int one = 0; one < 256; one++) {
+		if (asking[one]) {
+			va_list none = {};
+			tell(asking[one], "a thread waits", none);
+		}
+	}
+	_exit(99);
+}
+static void asks(ucontext_t *context)
+{
+	static int count;
+	if (!its_place) {
+		its_place = &asking[__sync_fetch_and_add(&count, 1) & 255];
+	}
+	*its_place = context;
 }
 
 // Memory from low addresses upward, as macOS gives it: libmalloc keeps some in 32 bits. What is given back
@@ -94,6 +143,7 @@ static void end(ucontext_t *context, const char *form, ...)
 static long memory(unsigned long at, unsigned long size, unsigned long mask, int fixed)
 {
 	static unsigned long next = 0x2000000000;
+	static pthread_mutex_t one_at_a_time = PTHREAD_MUTEX_INITIALIZER;
 	const int both = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
 	unsigned long whole = (size + 0x3FFF) & ~0x3FFFul, got;
 
@@ -108,8 +158,10 @@ static long memory(unsigned long at, unsigned long size, unsigned long mask, int
 			return at;
 		}
 	}
+	pthread_mutex_lock(&one_at_a_time);
 	at = (next + mask) & ~mask;
 	next = at + whole + 0x4000;
+	pthread_mutex_unlock(&one_at_a_time);
 	return (long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
 }
 
@@ -127,7 +179,7 @@ static const struct {
 // no error, and then what was asked for.
 static int message(int number, unsigned *m)
 {
-	unsigned asked = m[8];
+	unsigned asked = m[8], first = m[9];
 	int port = number == 206 || number == 3418;
 
 	if (number == 200 && asked == 5) { // host_info(HOST_PRIORITY_INFO)
@@ -181,6 +233,11 @@ static int message(int number, unsigned *m)
 		m[6] = 1;
 		m[7] = 0x603;
 		m[9] = 17 << 16;
+		if (number == 3418) {
+			pthread_mutex_lock(&lock);
+			thing(m[7] = made(SEMAPHORE))->count = (int)first;
+			pthread_mutex_unlock(&lock);
+		}
 	} else {
 		return 0;
 	}
@@ -485,7 +542,7 @@ static int files(int number, unsigned long *a, long *got)
 	return 0;
 }
 
-static int second;  // What an answer has beside the first number, or -1.
+static __thread int second;  // What an answer has beside the first number, or -1.
 
 static long answer(ucontext_t *context, enum kind kind, int number, unsigned long *a, int *error)
 {
@@ -503,22 +560,21 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		*error = got < 0;
 		return got < 0 ? theirs_of(errno) : got;
 	}
+	if (waits(kind, number, a, &got, error)) {
+		return got;
+	}
 	switch (kind << 16 | number) {
 	case UNIX << 16 | 1: // exit
 		_exit(a[0]);
 	case MACH << 16 | 28: // task_self
 		return 0x203;
-	case MACH << 16 | 27: // thread_self
-		return 0x103;
 	case MACHINE << 16 | 2: // what arm64's libpthread sets its thread with
 	case MACHINE << 16 | 3: // and x86_64's
-		set_thread(a[0]);
+		set_thread(thread_at = a[0]);
 		return 0;
 	case MACH << 16 | 26: // mach_reply_port
 	case MACH << 16 | 29: // host_self
 		return number == 26 ? 0x303 : 0x403;
-	case MACH << 16 | 18: // mach_port_deallocate
-		return 0;
 	case MACH << 16 | 47: // mach_msg2: a message, of which the number is in the fifth argument
 		if (message((int)(a[4] >> 32), (unsigned *)a[0])) {
 			return 0;
@@ -527,9 +583,6 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		break;
 	case MACH << 16 | 89: // mach_timebase_info: a unit of time is a nanosecond
 		((unsigned *)a[0])[0] = ((unsigned *)a[0])[1] = 1;
-		return 0;
-	case MACH << 16 | 24: // mach_port_construct(task, options, context, name)
-		*(unsigned *)a[3] = 0x503;
 		return 0;
 	case UNIX << 16 | 20: // getpid
 		return 100;
@@ -547,10 +600,6 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return 0;
 	case UNIX << 16 | 327: // issetugid
 		return 0;
-	case UNIX << 16 | 372: // thread_selfid
-		return 1;
-	case UNIX << 16 | 366: // bsdthread_register: what the kernel can do, of which nothing is needed
-		return 0;
 	case UNIX << 16 | 500: { // getentropy: never the same twice, and the same in every run
 		static unsigned state;
 		for (unsigned long at = 0; at < a[1]; at++) {
@@ -559,9 +608,6 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		}
 		return 0;
 	}
-	case UNIX << 16 | 515: // ulock_wait and ulock_wake: there is one thread
-	case UNIX << 16 | 516:
-		return 0;
 	case UNIX << 16 | 75: // madvise
 		if (a[2] == 11) { // MADV_ZERO
 			memset((void *)a[0], 0, a[1]);
@@ -605,6 +651,8 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		return 0;
 	case MACH << 16 | 12: // mach_vm_deallocate(task, address, size)
 		return munmap((void *)a[1], a[2]) ? 1 : 0;
+	case MACH << 16 | 14: // mach_vm_protect(task, address, size, is the most, protection)
+		return mprotect((void *)a[1], a[2], (int)a[4]) ? 1 : 0;
 	case MACH << 16 | 15: // mach_vm_map(task, address, size, mask, flags, protection)
 		got = memory(*(unsigned long *)a[1], a[2], a[3], !(a[4] & 1));
 		if (got == -1) {
@@ -625,6 +673,9 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 			((long *)a[0])[0] = now.tv_sec;
 			((int *)a[0])[2] = (int)(now.tv_nsec / 1000);
 		}
+		if (a[2] != 0) {
+			*(long *)a[2] = ticks();
+		}
 		return 0;
 	case UNIX << 16 | 202: // sysctl: nothing is known (ENOENT)
 		*error = 1;
@@ -644,8 +695,7 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 		end(context, "it asks for the number %.*s", (int)a[1], (char *)a[0]);
 		break;
 	case MACH << 16 | 3: // mach_absolute_time
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		return now.tv_sec * 1000000000l + now.tv_nsec;
+		return ticks();
 	}
 	end(context, "it asks the kernel for something the bench has no answer for: %s %d (%lx, %lx, %lx, %lx, %lx, %lx)",
 	    kinds[kind], number, a[0], a[1], a[2], a[3], a[4], a[5]);
@@ -662,6 +712,7 @@ static void stopped(int signal, siginfo_t *info, void *given)
 	}
 	unsigned char *code = (unsigned char *)PC(context);
 	int error;
+	asks(context);
 #if defined(__x86_64__)
 	greg_t *r = context->uc_mcontext.gregs;
 	// Before each ask, its fourth argument was moved to r10. What stops for another reason has no number.
@@ -695,12 +746,13 @@ static void stopped(int signal, siginfo_t *info, void *given)
 	context->uc_mcontext.pstate = (context->uc_mcontext.pstate & ~(1ul << 29)) | (unsigned long)error << 29;
 #endif
 	PC(context) += ASK;
+	asks(NULL);
 	LEAVE();
 }
 
 int main(int count, char **given)
 {
-	static char stack[1 << 16], stack_at[64];
+	static char stack_at[64];
 	static unsigned long first[4096] __attribute__((aligned(4096)));
 	const char *environment[] = {NULL};
 	const char *apple[] = {"executable_path=/test", "stack_guard=0x1122334455667700", "ptr_munge=0x55667788",
@@ -723,12 +775,15 @@ int main(int count, char **given)
 	arguments_at = arguments;
 	environ_at = environment;
 	setvbuf(stdout, NULL, _IONBF, 0);
-#if !defined(__x86_64__)
-	__asm__("mrs %0, tpidr_el0" : "=r"(own));
-#endif
 	snprintf(stack_at, sizeof(stack_at), "main_stack=0x%lx,0x100000,0x%lx,0x4000000",
 	    ((unsigned long)&at + 0x4000) & ~0x3FFFul, (((unsigned long)&at + 0x4000) & ~0x3FFFul) - 0x4000000);
-	sigaltstack(&(stack_t){.ss_sp = stack, .ss_size = sizeof(stack)}, NULL);
+	pthread_condattr_t clock;
+	pthread_condattr_init(&clock);
+	pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
+	pthread_cond_init(&changed, &clock);
+	prepare();
+	signal(SIGALRM, late);
+	alarm(40);
 	struct sigaction action = {.sa_sigaction = stopped, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER};
 	static const int signals[] = {SIGILL, SIGSEGV, SIGBUS, SIGTRAP, SIGFPE};
 	for (int one = 0; one < 5; one++) {
@@ -737,7 +792,7 @@ int main(int count, char **given)
 	// dyld makes the thread before libpthread is there: its numbers begin 224 bytes into it, with where
 	// it is.
 	first[28] = (unsigned long)first;
-	set_thread((unsigned long)(first + 28));
+	set_thread(thread_at = (unsigned long)(first + 28));
 	while (fscanf(plan, "%15s %lx", what, &at) == 2) {
 		if (!strcmp(what, "map")) {
 			if (fscanf(plan, "%lx %lx", &size, &offset) != 2 ||
@@ -748,8 +803,18 @@ int main(int count, char **given)
 			}
 			continue;
 		}
+		if (!strcmp(what, "time")) {
+			start_time();
+			continue;
+		}
 		if (!strcmp(what, "says")) {
 			said[sayers++] = (unsigned long *)at;
+			continue;
+		}
+		if (!strcmp(what, "variables")) {
+			if (fscanf(plan, "%lx %lx", &variables_of[at & 31].at, &variables_of[at & 31].size) != 2) {
+				return 97;
+			}
 			continue;
 		}
 		if (!strcmp(what, "program")) {
@@ -757,9 +822,15 @@ int main(int count, char **given)
 			continue;
 		}
 		int (*function)(int, char **, const char **, const char **, void *) = (void *)at;
-		LEAVE();
+#if defined(__x86_64__)
 		result = function(1, arguments, environment, apple, variables);
-		ENTER();
+#else
+		// The registers that a function keeps are where it finds its own again.
+		register unsigned long own __asm__("x19") = mine->own, theirs = mine->theirs;
+		__asm__ volatile("msr tpidr_el0, %0" : : "r"(theirs));
+		result = function(1, arguments, environment, apple, variables);
+		__asm__ volatile("msr tpidr_el0, %0" : : "r"(own));
+#endif
 	}
 	return result;
 }

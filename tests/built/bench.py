@@ -8,8 +8,8 @@ instruction is replaced by one that stops: host.c then gives the answer the test
 does not know ends the test with its number. dyld itself is not there. dyld.c has the few answers of
 its library that are asked for, and any other name of it ends the test as well.
 
-This is for tests alone. Nothing of it is handed out, and it is no way to run a program: there is one
-thread and no other process, and the only files are in a folder of the test's own.
+This is for tests alone. Nothing of it is handed out, and it is no way to run a program: there is no
+other process, and the only files are in a folder of the test's own.
 """
 
 import dataclasses
@@ -83,6 +83,7 @@ class Bench:
         self.order = []
         self.next = FIRST
         self.missing = []
+        self.variables = []
         self.test = self.load("/test.dylib", program)
         # libobjc opens it by its name.
         self.load("/usr/lib/libobjc-trampolines.dylib")
@@ -138,10 +139,15 @@ class Bench:
             for section in image.file.sections:
                 begin, end = section.address, section.address + section.size
                 if section.kind == S_THREAD_VARIABLES:
-                    # There is one thread, and its variables stay where the file has them.
-                    data = min(other.address for other in image.file.sections if other.kind in (0x11, 0x12))
+                    # Each thread gets its own of what the file has, from host.c. Their place is among those of
+                    # the thread that the system keeps for itself and no part uses here.
+                    parts = [other for other in image.file.sections if other.kind in (0x11, 0x12)]
+                    data = min(other.address for other in parts)
+                    key = 233 + len(self.variables)
+                    self.variables.append(f"variables {key:x} {image.base + data:x}"
+                                          f" {max(other.address + other.size for other in parts) - data:x}")
                     for at in range(begin, end, 24):
-                        image.write(image.base + at, "<2Q", self.test.exports["__tlv_bootstrap"], image.base + data)
+                        image.write(image.base + at, "<2Q", self.test.exports["__tlv_bootstrap"], key)
                 if section.name == "__text":
                     self.stop_asking(image, begin, end)
         listed = self.test.exports.get("_bench_images")
@@ -175,11 +181,12 @@ class Bench:
         compiler, runner = HOST[self.processor]
         program = WORK / self.processor / "obj/bench"
         source = HERE / "host.c"
-        if not program.exists() or program.stat().st_mtime < source.stat().st_mtime:
+        newest = max(path.stat().st_mtime for path in (source, HERE / "kernel.h"))
+        if not program.exists() or program.stat().st_mtime < newest:
             program.parent.mkdir(parents=True, exist_ok=True)
             # Made beside it and then put there in one step, because other tests may run it now.
             made = program.with_name(f"bench.{pathlib.Path(self.folder).name}")
-            subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-fno-stack-protector", "-o", made, source],
+            subprocess.run([*compiler, "-O1", "-g", "-Wall", "-Werror", "-pthread", "-fno-stack-protector", "-o", made, source],
                            check=True)
             made.replace(program)
         return [*runner, str(program)]
@@ -213,7 +220,9 @@ class Bench:
         plan.append(f"map {where:x} {size:x} {len(data):x}")
         data += page
         # The test is the program, too: it is asked for what a program has in its file.
+        plan.append(f"time {where:x}")
         plan.append(f"program {self.test.base:x}")
+        plan += self.variables
         plan += [f"says {symbol.address + image.base:x}" for image in self.order for symbol in image.symbols
                  if symbol.name == "_gCRAnnotations"]
         # libSystem starts first, as dyld does it, and with it its members and libobjc.

@@ -7,8 +7,10 @@
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int bench_wrong;
@@ -67,8 +69,31 @@ void _dyld_stack_range(const void **bottom, const void **top) { *bottom = *top =
 bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) { return false; }
 extern const struct mach_header _mh_dylib_header;
 const struct mach_header *_dyld_get_prog_image_header(void) { return &_mh_dylib_header; }
-// The program ends with the process, and what its thread has goes with it.
-void _tlv_atexit(void (*function)(void *), void *of) {}
+// What a thread has to do at its end. The first thread ends with the process, and does none of it.
+struct at_end {
+	struct at_end *next;
+	void (*function)(void *);
+	void *of;
+};
+static pthread_key_t ends;
+static void ended(void *list)
+{
+	for (struct at_end *one = list, *next; one != NULL; one = next) {
+		next = one->next;
+		one->function(one->of);
+		free(one);
+	}
+}
+static void make_ends(void) { pthread_key_create(&ends, ended); }
+void _tlv_atexit(void (*function)(void *), void *of)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	struct at_end *one = malloc(sizeof(*one));
+
+	pthread_once(&once, make_ends);
+	*one = (struct at_end){pthread_getspecific(ends), function, of};
+	pthread_setspecific(ends, one);
+}
 void _tlv_exit(void) {}
 static const struct segment_command_64 *segment(const struct mach_header_64 *header, const char *name)
 {
@@ -151,13 +176,15 @@ const char *dyld_image_path_containing_address(const void *address)
 	return NULL;
 }
 
-// A variable of the one thread: bench.py wrote where they begin, in place of the thread's key. No
-// register but the answer's may change.
+// A variable of a thread. bench.py wrote which of the thread's places has those of the library, and host.c
+// fills it when it is asked. No register but the answer's may change, and on arm64 two more.
 #if defined(__x86_64__)
-__asm__(".globl __tlv_bootstrap\n__tlv_bootstrap:\n\tmovq 8(%rdi), %rax\n\taddq 16(%rdi), %rax\n\tret\n");
+__asm__(".globl __tlv_bootstrap\n__tlv_bootstrap:\n\tmovq 8(%rdi), %rax\n\tmovq %gs:0(,%rax,8), %rax\n"
+        "\ttestq %rax, %rax\n\tjne 1f\n\tmovl $0x20003e8, %eax\n\tud2\n1:\taddq 16(%rdi), %rax\n\tret\n");
 #else
-__asm__(".globl __tlv_bootstrap\n.p2align 2\n__tlv_bootstrap:\n\tstp x8, x9, [sp, #-16]!\n"
-        "\tldp x8, x9, [x0, #8]\n\tadd x0, x8, x9\n\tldp x8, x9, [sp], #16\n\tret\n");
+__asm__(".globl __tlv_bootstrap\n.p2align 2\n__tlv_bootstrap:\n\tldr x16, [x0, #8]\n\tmrs x17, TPIDRRO_EL0\n"
+        "\tldr x17, [x17, x16, lsl #3]\n\tcbnz x17, 1f\n\tstp x0, x1, [sp, #-16]!\n\tmov w16, #1000\n\t.long 0\n"
+        "\tmov x17, x0\n\tldp x0, x1, [sp], #16\n1:\tldr x16, [x0, #16]\n\tadd x0, x17, x16\n\tret\n");
 #endif
 
 struct _dyld_section_info_result _dyld_lookup_section_info(const struct mach_header *header,
