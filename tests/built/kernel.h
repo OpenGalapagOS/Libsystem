@@ -58,10 +58,12 @@ static int waited(long until)
 
 // Ports. A name is the number of the thing, so that none is that of the ports in host.c.
 
-enum { NOTHING, PORT, SET, TIMER, SEMAPHORE };
+// The right to send once has a name of its own, and in the kernel too. All others of a port have the port's.
+enum { NOTHING, PORT, SET, TIMER, SEMAPHORE, SEND_ONCE };
 enum { NO_RIGHT = 15, NO_NAME = 15, TIMED_OUT = 49 };
 struct letter {
 	struct letter *next;
+	int is_ours;  // The kernel itself wrote it, and not the program.
 	unsigned size, words[];
 };
 static struct thing {
@@ -69,6 +71,7 @@ static struct thing {
 	unsigned in[16];  // the sets it is in
 	struct letter *first;
 	long count, deadline;  // of a semaphore, and of a timer
+	unsigned of;  // the port that the right to send once is of
 } things[4096];
 enum { FIRST = 64, LAST = 4096 };
 
@@ -102,14 +105,71 @@ static unsigned made(int kind)
 	return (unsigned)next++ << 8 | 3;
 }
 
+// Who wants to know that a port is gone.
+static struct asked {
+	unsigned port, notified;
+} asked_of[256];
+
+// What the kernel itself says to a port.
+static void notify(unsigned port, unsigned number, unsigned of)
+{
+	struct thing *it = thing(port);
+	if (!it || it->kind != PORT) {
+		return;
+	}
+	struct letter **last = &it->first, *one = calloc(1, sizeof(*one) + 36);
+	while (*last) {
+		last = &(*last)->next;
+	}
+	*last = one;
+	one->is_ours = 1;
+	one->size = of ? 36 : 24;
+	memcpy(one->words, (unsigned[]){18 << 8, one->size, 0, port, 0, number}, 24);
+	if (of) {
+		one->words[8] = of;
+	}
+	pthread_cond_broadcast(&changed);
+}
+
+// A right to send once goes away unused, and the receiver gets to know.
+static void unused(unsigned name)
+{
+	struct thing *it = thing(name);
+	if (it && it->kind == SEND_ONCE) {
+		it->kind = NOTHING;
+		notify(it->of, 71, 0); // MACH_NOTIFY_SEND_ONCE
+	}
+}
+
+static void watch_no_more(unsigned port);
 static void unmade(struct thing *it)
 {
+	unsigned name = (unsigned)(it - things) << 8 | 3;
+	int was = it->kind;
+	it->kind = NOTHING;
 	while (it->first) {
 		struct letter *one = it->first;
+		unsigned *words = one->words, rights = words[0] >> 31 ? words[6] : 0;
 		it->first = one->next;
+		if ((words[0] & 0x1F) == 18) {
+			unused(words[2]);
+		}
+		for (unsigned *right = words + 7; rights-- && right[2] >> 24 == 0; right += 3) {
+			if ((right[2] >> 16 & 0xFF) == 18) {
+				unused(right[0]);
+			} else if ((right[2] >> 16 & 0xFF) == 16 && thing(right[0])) {
+				unmade(thing(right[0]));
+			}
+		}
 		free(one);
 	}
-	it->kind = NOTHING;
+	for (struct asked *one = asked_of; was == PORT && one < asked_of + 256; one++) {
+		if (one->port == name) {
+			one->port = 0;
+			notify(one->notified, 72, name); // MACH_NOTIFY_DEAD_NAME
+		}
+	}
+	watch_no_more(name);
 	pthread_cond_broadcast(&changed);
 }
 
@@ -158,6 +218,7 @@ static long received(unsigned *to, unsigned room, unsigned name, unsigned option
 		return 0x10004004; // MACH_RCV_TOO_LARGE
 	}
 	memset(to, 0, size + trailer);
+	int is_ours = !one || one->is_ours;
 	if (one) {
 		memcpy(to, one->words, size);
 		it->first = one->next;
@@ -169,7 +230,22 @@ static long received(unsigned *to, unsigned room, unsigned name, unsigned option
 	}
 	to[3] = from;
 	to[size / 4 + 1] = trailer;
+	if (trailer >= 52 && !is_ours) { // Who sent it is this program.
+		to[size / 4 + 6] = to[size / 4 + 7] = 501;
+		to[size / 4 + 10] = 100;
+	}
 	return 0;
+}
+
+// The name that the receiver gets for a right that is sent, and how it has it.
+static unsigned right_for(unsigned *name, unsigned how)
+{
+	if (how == 21) { // MACH_MSG_TYPE_MAKE_SEND_ONCE
+		unsigned port = *name;
+		*name = made(SEND_ONCE);
+		thing(*name)->of = port;
+	}
+	return how == 16 ? 16 : how == 18 || how == 21 ? 18 : 17;
 }
 
 static long sent(unsigned *m, unsigned size, unsigned bits, unsigned to, unsigned reply, unsigned number,
@@ -177,7 +253,10 @@ static long sent(unsigned *m, unsigned size, unsigned bits, unsigned to, unsigne
 {
 	long until = options & 0x10 ? ticks() + timeout * 1000000l + 1 : 0;
 	for (;;) {
-		struct thing *it = thing(to);
+		struct thing *it = thing(to), *once = it && it->kind == SEND_ONCE ? it : NULL;
+		if (once) {
+			it = thing(once->of);
+		}
 		if (!it || it->kind != PORT) {
 			return 0x10000003; // MACH_SEND_INVALID_DEST
 		}
@@ -186,14 +265,23 @@ static long sent(unsigned *m, unsigned size, unsigned bits, unsigned to, unsigne
 		for (; *last; last = &(*last)->next) {
 			count++;
 		}
-		if (count < it->limit) {
+		if (count < it->limit || once) {
 			struct letter *one = *last = malloc(sizeof(*one) + size);
 			one->next = NULL;
+			one->is_ours = 0;
 			one->size = size;
 			memcpy(one->words, m, size);
 			// The one who answers finds the port for it where the sender had the receiver's.
-			unsigned all[] = {(bits & 0x80000000) | (reply ? 18 : 0) | 17 << 8, size, reply, to, 0, number};
+			unsigned how = reply ? right_for(&reply, bits >> 8 & 0x1F) : 0;
+			unsigned all[] = {(bits & 0x80000000) | how | (once ? 18 : 17) << 8, size, reply, to, 0, number};
 			memcpy(one->words, all, sizeof(all));
+			unsigned rights = bits >> 31 ? one->words[6] : 0;
+			for (unsigned *right = one->words + 7; rights-- && right[2] >> 24 == 0; right += 3) {
+				right[2] = right_for(right, right[2] >> 16 & 0xFF) << 16;
+			}
+			if (once) {
+				once->kind = NOTHING;
+			}
 			pthread_cond_broadcast(&changed);
 			return 0;
 		}
@@ -210,7 +298,7 @@ static int mailed(unsigned long *a, long *got)
 	unsigned options = (unsigned)a[1], *m = (unsigned *)a[0];
 	*got = 0;
 	if (options & 1) {
-		if (!thing((unsigned)a[3])) {
+		if ((a[3] & 0xFF) != 3 || (unsigned)a[3] >> 8 < FIRST || (unsigned)a[3] >> 8 >= LAST) {
 			return 0;
 		}
 		*got = sent(m, (unsigned)(a[2] >> 32), (unsigned)a[2], (unsigned)a[3], (unsigned)(a[3] >> 32),
@@ -427,6 +515,13 @@ static int begin_worker(unsigned class_of, const struct event *event, unsigned l
 	return begin(told_of_threads.start_of_worker, stack + size, top, more, queue) ? 35 : 0; // EAGAIN
 }
 
+static void watch_no_more(unsigned port)
+{
+	for (struct watched *one = watching; one < watching + 256; one++) {
+		one->is &= one->event.filter != PORTS || one->event.ident != port;
+	}
+}
+
 // Gives each event that is due to a thread. When the next timer is due, or 0.
 static long tell_events(void)
 {
@@ -442,14 +537,19 @@ static long tell_events(void)
 		if (one->deadline && (!next || one->deadline < next)) {
 			next = one->deadline;
 		}
+		if (one->event.filter == PORTS && !(one->event.which & 2)) { // That it takes the message too is not done here.
+			long later;
+			one->happened = ready((unsigned)one->event.ident, &later) != 0;
+		}
 		unsigned long queue = one->queue ? one->queue : (one->event.class & MANAGER) != 0;
 		if (!one->happened || one->event.which & (WAIT | WAKE) * (one->event.filter == LOOP) ||
 		    (queue && *work_for(queue) == queue)) {
 			continue;
 		}
 		struct event event = one->event;
-		event.data = event.filter == A_TIMER;
+		event.data = event.filter == PORTS ? (long)event.ident : event.filter == A_TIMER;
 		event.which &= 0xFFFFFF;
+		event.flags &= (unsigned short)~0x200; // It is there, which is what this would deny.
 		// A thread is asked for until the request is taken back.
 		one->happened = event.filter == LOOP;
 		one->is = !(event.flags & ONCE);
@@ -603,12 +703,15 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		*(unsigned *)a[2] = made(a[1] == 3 ? SET : PORT);
 		break;
 	case MACH << 16 | 18: // mach_port_deallocate: a port stays until its receiver goes
+		unused((unsigned)a[1]);
 		break;
 	case MACH << 16 | 19: // mach_port_mod_refs(task, name, right, change)
 		if (!(it = thing((unsigned)a[1]))) {
 			*got = NO_NAME;
 		} else if ((int)a[3] < 0 && (a[2] == 1 || a[2] == 3)) {
 			unmade(it);
+		} else if ((int)a[3] < 0 && a[2] == 2) {
+			unused((unsigned)a[1]);
 		}
 		break;
 	case MACH << 16 | 21: // mach_port_insert_right
@@ -650,8 +753,21 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 			*(unsigned *)a[2] = it->kind == SET ? 1 << 19 : 3 << 16;
 		}
 		break;
-	case MACH << 16 | 77: // mach_port_request_notification: of a port that goes nobody is told
+	case MACH << 16 | 77: // mach_port_request_notification(task, name, number, at once, port to tell, how, the last)
 		*(unsigned *)a[6] = 0;
+		if (a[2] != 72) { // Only that a port is gone is told.
+			break;
+		}
+		if (!thing((unsigned)a[1])) {
+			notify((unsigned)a[4], 72, (unsigned)a[1]);
+			break;
+		}
+		for (struct asked *one = asked_of; one < asked_of + 256; one++) {
+			if (!one->port) {
+				*one = (struct asked){(unsigned)a[1], (unsigned)a[4]};
+				break;
+			}
+		}
 		break;
 	case MACH << 16 | 91: // mk_timer_create
 		*got = made(TIMER);

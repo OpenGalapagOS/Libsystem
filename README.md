@@ -91,7 +91,7 @@ reason.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` answers that
-  its server is not there. `libxpc` has the values of messages and no connections yet, and finds no service.
+  its server is not there. `libxpc` has connections, and finds no service until launchd is there.
   The real ones come with GalapagOS's launchd.
 - **Host names** are looked up in `/etc/hosts` alone.
 - **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
