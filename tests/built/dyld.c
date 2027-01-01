@@ -26,7 +26,7 @@ struct {
 	const struct mach_header_64 *header;
 	unsigned long size, objc;
 	char path[104];
-} bench_images[48] = {{(void *)-1}};
+} bench_images[96] = {{(void *)-1}};
 
 const char *__progname = "test";
 void _dyld_initializer(void) {}
@@ -55,7 +55,7 @@ uint32_t _dyld_image_count(void)
 {
 	uint32_t count = 0;
 
-	while (count < 48 && bench_images[count].header != NULL) count++;
+	while (count < 96 && bench_images[count].header != NULL) count++;
 	return count;
 }
 const char *_dyld_get_image_name(uint32_t index) { return bench_images[index].path; }
@@ -106,23 +106,35 @@ static const struct segment_command_64 *segment(const struct mach_header_64 *hea
 	}
 	return NULL;
 }
+// Whether a library is at the path, which for a framework may leave out the version.
+static bool is_at(const char *library, const char *path)
+{
+	const char *version = strstr(library, ".framework/Versions/"), *name = strrchr(library, '/');
+
+	if (!strcmp(path, library)) {
+		return true;
+	}
+	size_t folder = version != NULL ? (size_t)(version - library) + strlen(".framework") : 0;
+	return folder != 0 && !strncmp(path, library, folder) && !strcmp(path + folder, name);
+}
 void *dlopen(const char *path, int mode)
 {
-	for (int at = 0; at < 48 && path != NULL && bench_images[at].header != NULL; at++) {
-		if (!strcmp(path, bench_images[at].path)) {
+	if (path == NULL) {
+		return RTLD_DEFAULT;
+	}
+	for (int at = 0; at < 96 && bench_images[at].header != NULL; at++) {
+		if (is_at(bench_images[at].path, path)) {
 			return (void *)bench_images[at].header;
 		}
 	}
 	return NULL;
 }
-void *dlsym(void *handle, const char *name)
+int dlclose(void *handle) { return 0; }
+// Calls for each name that a library gives to others, until it is told to stop.
+static void names_of(const struct mach_header_64 *header, bool (^each)(const char *, void *))
 {
-	const struct mach_header_64 *header = handle;
 	const struct load_command *command = (const void *)(header + 1);
 
-	if ((unsigned long)handle + 16 < 32) { // RTLD_DEFAULT and its kin
-		return NULL;
-	}
 	for (unsigned at = 0; at < header->ncmds; at++, command = (const void *)((const char *)command + command->cmdsize)) {
 		if (command->cmd == LC_SYMTAB) {
 			const struct symtab_command *table = (const void *)command;
@@ -132,19 +144,50 @@ void *dlsym(void *handle, const char *name)
 			const struct nlist_64 *symbols = (const void *)(file + table->symoff);
 			for (unsigned one = 0; one < table->nsyms; one++) {
 				const char *has = file + table->stroff + symbols[one].n_un.n_strx;
-				if (symbols[one].n_type == (N_SECT | N_EXT) && has[0] == '_' && !strcmp(has + 1, name)) {
-					return (char *)header + symbols[one].n_value;
+				if (symbols[one].n_type == (N_SECT | N_EXT) && has[0] == '_' &&
+				    each(has + 1, (char *)header + symbols[one].n_value)) {
+					return;
 				}
 			}
 		}
 	}
-	return NULL;
+}
+void *dlsym(void *handle, const char *name)
+{
+	__block void *found = NULL;
+	bool every = (unsigned long)handle + 16 < 32; // RTLD_DEFAULT and its kin
+
+	for (int at = 0; at < 96 && bench_images[at].header != NULL && found == NULL; at++) {
+		if (every || bench_images[at].header == handle) {
+			names_of(bench_images[at].header, ^bool(const char *has, void *where) {
+				found = !strcmp(has, name) ? where : NULL;
+				return found != NULL;
+			});
+		}
+	}
+	return found;
 }
 char *dlerror(void) { return "nothing is loaded here"; }
-int dladdr(const void *address, Dl_info *info) { return 0; }
+int dladdr(const void *address, Dl_info *info)
+{
+	for (int at = 0; at < 96 && bench_images[at].header != NULL; at++) {
+		if ((unsigned long)address - (unsigned long)bench_images[at].header < bench_images[at].size) {
+			*info = (Dl_info){bench_images[at].path, (void *)bench_images[at].header};
+			names_of(bench_images[at].header, ^bool(const char *has, void *where) {
+				if (where <= address && where >= info->dli_saddr) {
+					info->dli_sname = has;
+					info->dli_saddr = where;
+				}
+				return false;
+			});
+			return 1;
+		}
+	}
+	return 0;
+}
 const struct mach_header *dyld_image_header_containing_address(const void *address)
 {
-	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+	for (int at = 0; at < 96 && bench_images[at].header != NULL; at++) {
 		if ((unsigned long)address - (unsigned long)bench_images[at].header < bench_images[at].size) {
 			return (const void *)bench_images[at].header;
 		}
@@ -170,7 +213,7 @@ const char *dyld_image_path_containing_address(const void *address)
 {
 	const struct mach_header *header = dyld_image_header_containing_address(address);
 
-	for (int at = 0; at < 48 && header != NULL; at++) {
+	for (int at = 0; at < 96 && header != NULL; at++) {
 		if ((const void *)bench_images[at].header == (const void *)header) return bench_images[at].path;
 	}
 	return NULL;
@@ -230,7 +273,7 @@ void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks *given)
 	struct _dyld_objc_notify_mapped_info infos[16] = {};
 	int count = 0;
 
-	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+	for (int at = 0; at < 96 && bench_images[at].header != NULL; at++) {
 		if (bench_images[at].objc) {
 			infos[count].mh = (const struct mach_header *)bench_images[at].header;
 			infos[count++].path = bench_images[at].path;
@@ -243,7 +286,7 @@ void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks *given)
 // dyld says of each library that its own code is about to start, which is after libSystem's.
 void bench_begin(void)
 {
-	for (int at = 0; at < 48 && bench_images[at].header != NULL; at++) {
+	for (int at = 0; at < 96 && bench_images[at].header != NULL; at++) {
 		if (bench_images[at].objc && before_start != NULL) {
 			before_start(&(struct _dyld_objc_notify_mapped_info){
 			    .mh = (const struct mach_header *)bench_images[at].header, .path = bench_images[at].path});
