@@ -4,4 +4,4 @@ galapagos_url=https://github.com/OpenGalapagOS/GalapagOS
 galapagos_revision=57f63d74b247cc870da2a1fcc67997c3cdef067e
 # The commit of this project's launchd that libxpc is built from.
 launchd_url=https://github.com/OpenGalapagOS/launchd
-launchd_revision=76efed9732c2621eb95486cd7254401bbde0e5aa
+launchd_revision=7f3f431638731d2c3b889e410525cd2df7d981b6

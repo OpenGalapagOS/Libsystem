@@ -181,7 +181,7 @@ static const struct {
 static int message(int number, unsigned *m)
 {
 	unsigned asked = m[8], first = m[9];
-	int port = number == 206 || number == 3418;
+	int port = number == 206 || number == 412 || number == 3409 || number == 3418;
 
 	if (number == 200 && asked == 5) { // host_info(HOST_PRIORITY_INFO)
 		static const unsigned priorities[] = {80, 80, 64, 31, 0, 0, 0, 127};
@@ -242,10 +242,13 @@ static int message(int number, unsigned *m)
 		m[11] = 5;
 		m[12] = 7;
 		m[1] = 52;
-	} else if (port) { // host_get_clock_service and semaphore_create, which answer with a port
+	} else if (number == 217) { // host_request_notification: nobody sets the clock
+		m[8] = 0;
+		m[1] = 36;
+	} else if (port) { // host_get_clock_service and _special_port, task_get_special_port, semaphore_create
 		m[1] = 40;
 		m[6] = 1;
-		m[7] = 0x603;
+		m[7] = number == 3409 ? 0 : 0x603; // launchd did not start this program.
 		m[9] = 17 << 16;
 		if (number == 3418) {
 			pthread_mutex_lock(&lock);

@@ -22,6 +22,8 @@ SYSTEM = "/usr/lib/system"
 # This folder's own headers, before what the published ones have under the same name.
 OWN = ["-iwithsysroot", "/usr/local/include"]
 PRIVATE = [*OWN, "-iwithsysroot", "/System/Library/Frameworks/System.framework/PrivateHeaders"]
+# The programs that are built with the base, and where each is in the system.
+PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl"}
 # A library that is linked before those it calls: a name nobody has is left open.
 ANY_NAME = "-Wl,-undefined,dynamic_lookup"
 COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
@@ -878,6 +880,14 @@ class Libraries:
         hello = self.b.compile("hello", [Unit(self.here / "hello/hello.c", [])], ["-Os"])
         self.b.link("hello", hello, self.b.root / "hello",
                     [tree, "-Wl,-undefined,error", system])
+        # The first process and its command, of launchd's repository.
+        for name, path in PROGRAMS.items():
+            sources = sorted((self.src / "launchd" / name).glob("*.c"))
+            objects = self.b.compile(name, [Unit(source, []) for source in sources], [
+                "-Os", "-std=gnu17", "-fblocks", *PRIVATE])
+            target = self.b.root / path[1:]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.b.link(name, objects, target, [tree, "-Wl,-undefined,error", system])
 
     def objc(self):
         root = self.src / "objc4"

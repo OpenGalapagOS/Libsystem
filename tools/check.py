@@ -11,7 +11,7 @@ import re
 import subprocess
 
 import macho
-from libraries import NOT_MADE, SYSTEM, declared
+from libraries import NOT_MADE, PROGRAMS, SYSTEM, declared
 
 LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
 ABOVE = ["/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libobjc.A.dylib",
@@ -193,23 +193,22 @@ class Check:
         if undefined:
             self.say("dyld", f"has undefined names: {' '.join(undefined)}")
 
-    def hello(self):
-        path = self.root / "hello"
+    def program(self, name, path):
         if not path.exists():
-            self.say("hello", "was not built")
+            self.say(name, "was not built")
             return
         data = path.read_bytes()
         file = macho.File(data)
-        self.common("hello", file, data)
+        self.common(name, file, data)
         if file.type != macho.MH_EXECUTE or file.one(macho.LC_MAIN) is None:
-            self.say("hello", "is not a program with a main()")
+            self.say(name, "is not a program with a main()")
         if file.named(macho.LC_LOAD_DYLINKER) != ["/usr/lib/dyld"]:
-            self.say("hello", "does not ask for /usr/lib/dyld")
+            self.say(name, "does not ask for /usr/lib/dyld")
         if file.named(*macho.DEPENDENCIES) != [LIBSYSTEM]:
-            self.say("hello", f"needs {file.named(*macho.DEPENDENCIES)}, not libSystem alone")
-        left = self.undefined("hello", file, path)
+            self.say(name, f"needs {file.named(*macho.DEPENDENCIES)}, not libSystem alone")
+        left = self.undefined(name, file, path)
         if left:
-            self.say("hello", f"needs names nobody has: {' '.join(left)}")
+            self.say(name, f"needs names nobody has: {' '.join(left)}")
 
     def make(self):
         """Checks everything, and writes what each file has and needs to out/lists."""
@@ -240,5 +239,7 @@ class Check:
         self.math()
         self.trampolines()
         self.dyld()
-        self.hello()
+        self.program("hello", self.root / "hello")
+        for name, path in PROGRAMS.items():
+            self.program(name, self.root / path[1:])
         return self.wrong

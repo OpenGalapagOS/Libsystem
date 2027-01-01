@@ -46,7 +46,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | Path | What it is |
 |---|---|
 | `build.py` | fetches, builds and checks |
-| `revision` | the commit of GalapagOS whose pins are used, and the commit of launchd that `libxpc` is from |
+| `revision` | the commit of GalapagOS whose pins are used, and the commit of launchd that `libxpc`, `launchd` and `launchctl` are from |
 | `patches/` | the changes to Apple's sources, one folder for each source |
 | `include/`, `lib/` | our own headers and small libraries, for what Apple does not publish |
 | `tools/host.py` | makes mig and the availability headers, which Apple's build takes from its computer |
@@ -73,7 +73,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
-| `libxpc` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
+| `libxpc`, `launchd`, `launchctl` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
 | `libsystem_coreservices` | `lib/`: the places of `sysdir(3)` |
 | `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
@@ -91,7 +91,7 @@ reason.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` answers that
-  its server is not there. `libxpc` has connections, and finds no service until launchd is there.
+  its server is not there. `launchd` is built with the base, and has not been started yet.
   The real ones come with GalapagOS's launchd.
 - **Host names** are looked up in `/etc/hosts` alone.
 - **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
