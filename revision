@@ -1,7 +1,7 @@
 # The commit of GalapagOS whose systems/versions.toml pins every source this repository builds from.
 # To take other versions, change them there and then the commit here. Read by build.py.
 galapagos_url=https://github.com/OpenGalapagOS/GalapagOS
-galapagos_revision=2bfbc8efe73a6580193568e133577942b0ec8973
+galapagos_revision=1efdd1a086710068d6634fe751c6394034cf21e6
 # The commit of this project's launchd that libxpc is built from.
 launchd_url=https://github.com/OpenGalapagOS/launchd
 launchd_revision=e408bedb1be27b1c7e84b58bb632e37950ae57fd

@@ -706,6 +706,16 @@ class Libraries:
               cast/c_skey cast/c_ecb cast/c_enc rc2/rc2_skey rc2/rc2_ecb rc2/rc2_cbc bf/bf_skey bf/bf_ecb
               bf/bf_enc rc4/rc4_skey rc4/rc4_enc""".split())]
 
+    def numbers(self):
+        """The big numbers, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
+        root = self.src / "openssl"
+        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include crypto/bn")]
+        return [
+            self.own("bignum.c", "-std=gnu17", *inside),
+            *(Unit(root / f"crypto/bn/bn_{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
+              for name in """add asm conv ctx div exp gcd intern lib mod mont mul prime rand recp shift sqr
+              word""".split())]
+
     def xpc(self):
         """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""
         root = self.src / "launchd/libxpc"
@@ -784,7 +794,7 @@ class Libraries:
         }.items():
             units = [self.own(source) for source in sources.split()]
             if name == "corecrypto":
-                units += self.digest() + self.keyed() + self.ciphers()
+                units += self.digest() + self.keyed() + self.ciphers() + self.numbers()
             if name == "system_asl":
                 root = self.src / "Libc"
                 units.append(Unit(root / "gen/oldsyslog.c",

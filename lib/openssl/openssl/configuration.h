@@ -13,6 +13,8 @@
 #ifndef OPENSSL_NO_ASM
 #define OPENSSL_NO_ASM
 #endif
+/* Random numbers come from ccrng, and not from CommonCrypto, which stands on this. */
+#define OPENSSL_NO_APPLE_CRYPTO_RANDOM
 #ifndef RC4_INT
 #define RC4_INT unsigned int
 #endif

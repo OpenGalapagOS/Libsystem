@@ -436,12 +436,13 @@ static inline void ghash_hw_update_blocks(unsigned char s[16], const unsigned ch
 #endif
 
 #if defined(__APPLE__)
+// Every arm64 processor macOS runs on has them.
 static inline int aes_hw_available(void) { return 1; }
 #else
 #include <sys/auxv.h>
 static inline int aes_hw_available(void)
 {
-	return (getauxval(AT_HWCAP) & (1 << 3 | 1 << 4)) == (1 << 3 | 1 << 4);
+	return (getauxval(AT_HWCAP) & (1 << 3 | 1 << 4)) == (1 << 3 | 1 << 4); // AES and PMULL
 }
 #endif
 
