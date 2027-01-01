@@ -3,42 +3,26 @@
 // pieces a ccdigest_ctx is made of (ccdigest.h), and what callers do not see. OpenSSL's functions
 // fail for a digest of an unknown size alone, so what they return says nothing here.
 //
-// OpenSSL holds these digests as the hash state, how many bits have been taken in, the data not
-// yet taken in, and how many bytes of it are held, in that order, and SHA-2 keeps its output size
-// after those. The pieces are the same things in another order, so making OpenSSL's context from
-// them and taking it back is copying each piece to its place.
+// A digest OpenSSL can take whole blocks into a hash state alone (SHA1_Transform and its kin) runs
+// on the pieces themselves: digest.c fills and pads them, once for all of them. The hash state is
+// at the start of OpenSSL's context for every one of these, so the transform is given a context of
+// its own with the state copied in, because it may write where a public context keeps the data not
+// yet taken in. MD2 and SHA-3 have no such transform, so their contexts are still made from the
+// pieces, run, and taken back into them.
 #pragma once
 #include <corecrypto/ccdigest.h>
+#include <openssl/crypto.h>
 #include <string.h>
 
-#define DIGEST_PACK(name, context, state_size, block, nbits_size, md_len) \
-	_Static_assert(sizeof(context) <= 512, #name " does not fit where a context is made"); \
-	_Static_assert(_Alignof(context) <= _Alignof(struct ccdigest_ctx), \
-		"a caller's state is not aligned for " #name); \
-	static void name##_pack(const struct ccdigest_info *info, void *made, const void *state) \
+#define DIGEST_COMPRESS(name, transform, context, state_size, block) \
+	static void name##_compress(ccdigest_state_t state, unsigned long blocks, const void *data) \
 	{ \
-		unsigned char *context_bytes = made; \
-		memset(made, 0, sizeof(context)); \
-		memcpy(context_bytes, ccdigest_state_u8(info, state), state_size); \
-		memcpy(context_bytes + state_size, &ccdigest_nbits(info, state), sizeof(uint64_t)); \
-		memcpy(context_bytes + state_size + nbits_size, ccdigest_data(info, state), block); \
-		memcpy(context_bytes + state_size + nbits_size + block, \
-			&ccdigest_num(info, state), sizeof(uint32_t)); \
-		if (md_len) { \
-			unsigned int size = info->output_size; \
-			memcpy(context_bytes + state_size + nbits_size + block + sizeof(uint32_t), \
-				&size, sizeof(size)); \
-		} \
-	} \
-	static void name##_unpack(const struct ccdigest_info *info, void *state, const void *made) \
-	{ \
-		const unsigned char *context_bytes = made; \
-		memset(state, 0, ccdigest_di_size(info)); \
-		memcpy(ccdigest_state_u8(info, state), context_bytes, state_size); \
-		memcpy(ccdigest_data(info, state), context_bytes + state_size + nbits_size, block); \
-		memcpy(&ccdigest_nbits(info, state), context_bytes + state_size, sizeof(uint64_t)); \
-		memcpy(&ccdigest_num(info, state), \
-			context_bytes + state_size + nbits_size + block, sizeof(uint32_t)); \
+		context made; \
+		memcpy(&made, state, state_size); \
+		for (unsigned long at = 0; at < blocks; at++) \
+			transform(&made, (const unsigned char *)data + at * block); \
+		memcpy(state, &made, state_size); \
+		OPENSSL_cleanse(&made, state_size); \
 	}
 
 #define DIGEST_RUN(name, openssl) \
@@ -60,20 +44,22 @@
 
 #define DIGEST_INFO(name, context, output, state_size, block, oid, initial, compress) \
 	{ output, state_size, block, sizeof(oid), oid, initial, compress, sizeof(context), \
-		name##_pack, name##_unpack, name##_init, name##_update, name##_final }
+		name##_pack, name##_unpack, name##_init, name##_update, name##_final, 0 }
 
-#define DIGEST(name, openssl, context, output, state_size, block, nbits_size, md_len, oid, \
-		initial, compress) \
-	DIGEST_PACK(name, context, state_size, block, nbits_size, md_len) \
-	DIGEST_RUN(name, openssl) \
+#define DIGEST_INFO_DIRECT(name, output, state_size, block, oid, initial, little) \
+	{ output, state_size, block, sizeof(oid), oid, initial, name##_compress, 0, \
+		NULL, NULL, NULL, NULL, NULL, little }
+
+#define DIGEST(name, transform, context, output, state_size, block, oid, initial, little) \
+	DIGEST_COMPRESS(name, transform, context, state_size, block) \
 	const struct ccdigest_info *name##_di(void) \
 	{ \
 		static const struct ccdigest_info it = \
-			DIGEST_INFO(name, context, output, state_size, block, oid, initial, compress); \
+			DIGEST_INFO_DIRECT(name, output, state_size, block, oid, initial, little); \
 		return &it; \
 	}
 
-/* For a digest OpenSSL does not hold as above: its pack and unpack are written where it is. */
+/* For a digest with no transform: its pack and unpack are written where it is. */
 #define DIGEST_CUSTOM(name, openssl, context, output, state_size, block, oid, initial, \
 		compress) \
 	DIGEST_RUN(name, openssl) \
@@ -89,10 +75,8 @@
 	const struct ccdigest_info name##_di = \
 		DIGEST_INFO(name, context, output, state_size, block, oid, initial, compress);
 
-/* For those CommonCrypto takes the address of instead of calling (ccmd2.h, ccmd4.h, ccripemd.h). */
-#define DIGEST_OBJECT(name, openssl, context, output, state_size, block, nbits_size, md_len, \
-		oid, initial, compress) \
-	DIGEST_PACK(name, context, state_size, block, nbits_size, md_len) \
-	DIGEST_RUN(name, openssl) \
+/* For those CommonCrypto takes the address of instead of calling (ccmd4.h, ccripemd.h). */
+#define DIGEST_OBJECT(name, transform, context, output, state_size, block, oid, initial, little) \
+	DIGEST_COMPRESS(name, transform, context, state_size, block) \
 	const struct ccdigest_info name##_di = \
-		DIGEST_INFO(name, context, output, state_size, block, oid, initial, compress);
+		DIGEST_INFO_DIRECT(name, output, state_size, block, oid, initial, little);

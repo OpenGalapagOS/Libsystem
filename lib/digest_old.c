@@ -54,10 +54,9 @@ static void ccmd2_unpack(const struct ccdigest_info *info, void *state, const vo
 
 DIGEST_OBJECT_CUSTOM(ccmd2, MD2, MD2_CTX, CCMD2_OUTPUT_SIZE, sizeof(ccmd2_initial), MD2_BLOCK,
 	ccmd2_oid, ccmd2_initial, NULL)
-DIGEST_OBJECT(ccmd4, MD4, MD4_CTX, CCMD4_OUTPUT_SIZE, sizeof(ccmd4_initial), MD4_CBLOCK,
-	sizeof(uint64_t), 0, ccmd4_oid, ccmd4_initial, NULL)
-DIGEST(ccmd5, MD5, MD5_CTX, CCMD5_OUTPUT_SIZE, sizeof(ccmd5_initial), MD5_CBLOCK,
-	sizeof(uint64_t), 0, ccmd5_oid, ccmd5_initial, NULL)
-DIGEST_OBJECT(ccrmd160, RIPEMD160, RIPEMD160_CTX, CCRMD160_OUTPUT_SIZE,
-	sizeof(ccrmd160_initial), RIPEMD160_CBLOCK, sizeof(uint64_t), 0, ccrmd160_oid,
-	ccrmd160_initial, NULL)
+DIGEST_OBJECT(ccmd4, MD4_Transform, MD4_CTX, CCMD4_OUTPUT_SIZE, sizeof(ccmd4_initial),
+	MD4_CBLOCK, ccmd4_oid, ccmd4_initial, 1)
+DIGEST(ccmd5, MD5_Transform, MD5_CTX, CCMD5_OUTPUT_SIZE, sizeof(ccmd5_initial), MD5_CBLOCK,
+	ccmd5_oid, ccmd5_initial, 1)
+DIGEST_OBJECT(ccrmd160, RIPEMD160_Transform, RIPEMD160_CTX, CCRMD160_OUTPUT_SIZE,
+	sizeof(ccrmd160_initial), RIPEMD160_CBLOCK, ccrmd160_oid, ccrmd160_initial, 1)

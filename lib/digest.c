@@ -35,43 +35,16 @@ static const uint64_t ccsha512_initial[8] = {
 	0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179 };
 static const uint8_t ccsha512_oid[] = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03 };
 
-/*
- * Whole blocks into a hash state alone, as CommonCrypto's CC_SHA256_Update and CC_SHA512_Update
- * ask for. OpenSSL's transform is given a whole context of its own here, because it may write
- * where a public context keeps the data not yet taken in.
- */
-static void ccsha256_compress(ccdigest_state_t state, unsigned long blocks, const void *data)
-{
-	SHA256_CTX context;
-
-	memset(&context, 0, sizeof(context));
-	memcpy(context.h, state, sizeof(context.h));
-	for (unsigned long at = 0; at < blocks; at++)
-		SHA256_Transform(&context, (const unsigned char *)data + at * SHA256_CBLOCK);
-	memcpy(state, context.h, sizeof(context.h));
-}
-
-static void ccsha512_compress(ccdigest_state_t state, unsigned long blocks, const void *data)
-{
-	SHA512_CTX context;
-
-	memset(&context, 0, sizeof(context));
-	memcpy(context.h, state, sizeof(context.h));
-	for (unsigned long at = 0; at < blocks; at++)
-		SHA512_Transform(&context, (const unsigned char *)data + at * SHA512_CBLOCK);
-	memcpy(state, context.h, sizeof(context.h));
-}
-
-DIGEST(ccsha1, SHA1, SHA_CTX, CCSHA1_OUTPUT_SIZE, sizeof(ccsha1_initial), SHA_CBLOCK,
-	sizeof(uint64_t), 0, ccsha1_oid, ccsha1_initial, NULL)
-DIGEST(ccsha224, SHA224, SHA256_CTX, CCSHA224_OUTPUT_SIZE, sizeof(ccsha224_initial),
-	SHA256_CBLOCK, sizeof(uint64_t), 1, ccsha224_oid, ccsha224_initial, ccsha256_compress)
-DIGEST(ccsha256, SHA256, SHA256_CTX, CCSHA256_OUTPUT_SIZE, sizeof(ccsha256_initial),
-	SHA256_CBLOCK, sizeof(uint64_t), 1, ccsha256_oid, ccsha256_initial, ccsha256_compress)
-DIGEST(ccsha384, SHA384, SHA512_CTX, CCSHA384_OUTPUT_SIZE, sizeof(ccsha384_initial),
-	SHA512_CBLOCK, 2 * sizeof(uint64_t), 1, ccsha384_oid, ccsha384_initial, ccsha512_compress)
-DIGEST(ccsha512, SHA512, SHA512_CTX, CCSHA512_OUTPUT_SIZE, sizeof(ccsha512_initial),
-	SHA512_CBLOCK, 2 * sizeof(uint64_t), 1, ccsha512_oid, ccsha512_initial, ccsha512_compress)
+DIGEST(ccsha1, SHA1_Transform, SHA_CTX, CCSHA1_OUTPUT_SIZE, sizeof(ccsha1_initial), SHA_CBLOCK,
+	ccsha1_oid, ccsha1_initial, 0)
+DIGEST(ccsha224, SHA256_Transform, SHA256_CTX, CCSHA224_OUTPUT_SIZE, sizeof(ccsha224_initial),
+	SHA256_CBLOCK, ccsha224_oid, ccsha224_initial, 0)
+DIGEST(ccsha256, SHA256_Transform, SHA256_CTX, CCSHA256_OUTPUT_SIZE, sizeof(ccsha256_initial),
+	SHA256_CBLOCK, ccsha256_oid, ccsha256_initial, 0)
+DIGEST(ccsha384, SHA512_Transform, SHA512_CTX, CCSHA384_OUTPUT_SIZE, sizeof(ccsha384_initial),
+	SHA512_CBLOCK, ccsha384_oid, ccsha384_initial, 0)
+DIGEST(ccsha512, SHA512_Transform, SHA512_CTX, CCSHA512_OUTPUT_SIZE, sizeof(ccsha512_initial),
+	SHA512_CBLOCK, ccsha512_oid, ccsha512_initial, 0)
 
 void OPENSSL_cleanse(void *memory, size_t size)
 {
@@ -88,6 +61,11 @@ union context {
 
 void ccdigest_init(const struct ccdigest_info *info, ccdigest_ctx_t state)
 {
+	if (info->compress) {
+		memset(state, 0, ccdigest_di_size(info));
+		memcpy(state, info->initial_state, info->state_size);
+		return;
+	}
 	union context context;
 
 	info->init(info, context.bytes);
@@ -98,24 +76,90 @@ void ccdigest_init(const struct ccdigest_info *info, ccdigest_ctx_t state)
 void ccdigest_update(const struct ccdigest_info *info, ccdigest_ctx_t state, size_t size,
 	const void *data)
 {
-	union context context;
-
 	if (size == 0)
 		return;
-	info->pack(info, context.bytes, state);
-	info->update(context.bytes, data, size);
-	info->unpack(info, state, context.bytes);
-	OPENSSL_cleanse(context.bytes, info->context_size);
+	if (!info->compress) {
+		union context context;
+
+		info->pack(info, context.bytes, state);
+		info->update(context.bytes, data, size);
+		info->unpack(info, state, context.bytes);
+		OPENSSL_cleanse(context.bytes, info->context_size);
+		return;
+	}
+	unsigned char *held = ccdigest_data(info, state);
+	size_t num = ccdigest_num(info, state);
+	const unsigned char *bytes = data;
+
+	ccdigest_nbits(info, state) += (uint64_t)size * 8;
+	if (num) {
+		size_t take = info->block_size - num;
+		if (take > size)
+			take = size;
+		memcpy(held + num, bytes, take);
+		num += take;
+		bytes += take;
+		size -= take;
+		if (num == info->block_size) {
+			info->compress((ccdigest_state_t)state, 1, held);
+			num = 0;
+		}
+	}
+	if (size >= info->block_size) {
+		size_t blocks = size / info->block_size;
+		info->compress((ccdigest_state_t)state, blocks, bytes);
+		bytes += blocks * info->block_size;
+		size -= blocks * info->block_size;
+	}
+	if (size)
+		memcpy(held, bytes, size);
+	ccdigest_num(info, state) = (uint32_t)(num + size);
 }
 
 void ccdigest_final(const struct ccdigest_info *info, ccdigest_ctx_t state, unsigned char *digest)
 {
-	union context context;
+	if (!info->compress) {
+		union context context;
 
-	info->pack(info, context.bytes, state);
-	info->final(info, digest, context.bytes);
-	info->unpack(info, state, context.bytes);
-	OPENSSL_cleanse(context.bytes, info->context_size);
+		info->pack(info, context.bytes, state);
+		info->final(info, digest, context.bytes);
+		info->unpack(info, state, context.bytes);
+		OPENSSL_cleanse(context.bytes, info->context_size);
+		return;
+	}
+	unsigned char *held = ccdigest_data(info, state);
+	size_t num = ccdigest_num(info, state);
+	/* SHA-384 and SHA-512 keep the length in 16 bytes; the rest in 8. */
+	size_t length = info->block_size == 128 ? 16 : 8;
+	uint64_t bits = ccdigest_nbits(info, state);
+
+	held[num++] = 0x80;
+	if (num > info->block_size - length) {
+		memset(held + num, 0, info->block_size - num);
+		info->compress((ccdigest_state_t)state, 1, held);
+		num = 0;
+	}
+	memset(held + num, 0, info->block_size - num);
+	for (size_t at = 0; at < 8; at++) {
+		size_t place = info->little_endian ? at : length - 1 - at;
+		held[info->block_size - length + place] = (unsigned char)(bits >> (8 * at));
+	}
+	info->compress((ccdigest_state_t)state, 1, held);
+	/* The state is words of 8 bytes where the block is 128, and of 4 elsewhere. */
+	if (info->block_size == 128) {
+		const uint64_t *words = (const uint64_t *)state;
+		for (size_t at = 0; at < info->output_size / 8; at++)
+			for (size_t byte = 0; byte < 8; byte++)
+				digest[at * 8 + byte] =
+					(unsigned char)(words[at] >> (8 * (7 - byte)));
+	} else {
+		const uint32_t *words = (const uint32_t *)state;
+		for (size_t at = 0; at < info->output_size / 4; at++)
+			for (size_t byte = 0; byte < 4; byte++) {
+				size_t shift = info->little_endian ? byte : 3 - byte;
+				digest[at * 4 + byte] = (unsigned char)(words[at] >> (8 * shift));
+			}
+	}
 }
 
 void ccdigest_clear(const struct ccdigest_info *info, ccdigest_ctx_t state)
