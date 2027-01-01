@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 /* The name server's interface. The server is launchd, which Apple does not publish for this
- * release; lib/xpc.c answers for it. */
+ * release. libxpc asks it. */
 #include <mach/mach.h>
 
 #define BOOTSTRAP_SUCCESS 0
@@ -18,6 +18,7 @@ typedef char name_t[128];
 __BEGIN_DECLS
 extern mach_port_t bootstrap_port;
 kern_return_t bootstrap_look_up(mach_port_t server, const char *name, mach_port_t *port);
+kern_return_t bootstrap_check_in(mach_port_t server, const char *name, mach_port_t *port);
 kern_return_t bootstrap_parent(mach_port_t server, mach_port_t *parent);
 const char *bootstrap_strerror(kern_return_t result);
 __END_DECLS
