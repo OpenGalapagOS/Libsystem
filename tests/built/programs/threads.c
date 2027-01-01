@@ -149,9 +149,54 @@ static void of_dispatch(void)
 	CHECK(dispatch_semaphore_wait(other, dispatch_time(DISPATCH_TIME_NOW, 10000000000)) == 0 && times == 3);
 }
 
+// Many read at once, one writes alone.
+static pthread_rwlock_t shared = PTHREAD_RWLOCK_INITIALIZER;
+static _Atomic int reading, writing, most_reading;
+static long pair[2];
+
+static void *read_and_write(void *which)
+{
+	for (long turn = 0; turn < 300; turn++) {
+		if ((turn + (long)which) % 4 == 0) {
+			pthread_rwlock_wrlock(&shared);
+			CHECK(writing++ == 0 && reading == 0);
+			pair[0]++;
+			sched_yield();
+			pair[1]++;
+			writing--;
+		} else {
+			pthread_rwlock_rdlock(&shared);
+			int now = ++reading;
+			if (now > most_reading) {
+				most_reading = now;
+			}
+			CHECK(writing == 0 && pair[0] == pair[1]);
+			sched_yield();
+			reading--;
+		}
+		pthread_rwlock_unlock(&shared);
+	}
+	return NULL;
+}
+
+static void of_shared_locks(void)
+{
+	pthread_t threads[6];
+
+	for (long at = 0; at < 6; at++) {
+		pthread_create(&threads[at], NULL, read_and_write, (void *)at);
+	}
+	for (int at = 0; at < 6; at++) {
+		pthread_join(threads[at], NULL);
+	}
+	CHECK(pair[0] == 6 * 75 && pair[1] == pair[0]);
+	CHECK(most_reading > 1);
+}
+
 int bench_main(void)
 {
 	of_pthreads();
+	of_shared_locks();
 	of_dispatch();
 	return bench_wrong;
 }
