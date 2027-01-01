@@ -36,7 +36,8 @@ NEEDED = {
     f"{SYSTEM}/libdispatch.dylib": "_dispatch_async _dispatch_main _libdispatch_init",
     f"{SYSTEM}/libcorecrypto.dylib":
         "_ccsha1_di _ccsha256_di _ccsha384_di _ccdigest_init _ccrng_generate "
-        "_ccmd5_di _ccrmd160_di _cchmac _cchmac_init _ccpbkdf2_hmac _cchkdf",
+        "_ccmd5_di _ccrmd160_di _cchmac _cchmac_init _ccpbkdf2_hmac _cchkdf "
+        "_ccaes_cbc_encrypt_mode _ccaes_gcm_decrypt_mode _ccrc4_eay _ccpad_pkcs7_decrypt",
     f"{SYSTEM}/libsystem_info.dylib": "_getaddrinfo _getpwnam",
     f"{SYSTEM}/libsystem_blocks.dylib": "__Block_copy __NSConcreteStackBlock",
     f"{SYSTEM}/libunwind.dylib": "__Unwind_RaiseException _unw_step",

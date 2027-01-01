@@ -234,7 +234,7 @@ class KeyDerivation(unittest.TestCase):
             subprocess.run(
                 [*compiler, "-std=gnu17", "-O2", "-Wall", "-Werror", "-o", str(program), str(source),
                  *(f"-I{path}" for path in (HERE / "include", HERE / "lib/openssl", openssl / "include")),
-                 str(HERE / "lib/digest.c"), str(HERE / "lib/hmac.c"),
+                 str(HERE / "lib/digest.c"), str(HERE / "lib/hmac.c"), str(HERE / "lib/clear.c"),
                  str(HERE / "lib/key_derivation.c"),
                  *(str(openssl / f"crypto/sha/{file}.c") for file in ("sha1dgst", "sha256", "sha512"))],
                 check=True)

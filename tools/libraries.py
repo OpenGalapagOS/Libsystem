@@ -686,9 +686,20 @@ class Libraries:
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
         return [
             self.own("digest_old.c", "-std=gnu17", *inside), self.own("hmac.c", "-std=gnu17"),
-            self.own("key_derivation.c", "-std=gnu17"),
+            self.own("clear.c", "-std=gnu17"), self.own("key_derivation.c", "-std=gnu17"),
             *(Unit(root / f"crypto/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in ("md2/md2_dgst", "md4/md4_dgst", "md5/md5_dgst", "ripemd/rmd_dgst"))]
+
+    def ciphers(self):
+        """The ciphers and their modes, for CommonCrypto alone. They stand in no list of dyld's either."""
+        root = self.src / "openssl"
+        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
+        return [
+            *(self.own(f"{name}.c", "-std=gnu17", *inside) for name in ("ciphers", "padding", "aes_modes")),
+            *(Unit(root / f"crypto/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
+              for name in """aes/aes_core des/set_key des/ecb3_enc des/des_enc des/cbc_cksm
+              cast/c_skey cast/c_ecb cast/c_enc rc2/rc2_skey rc2/rc2_ecb rc2/rc2_cbc bf/bf_skey bf/bf_ecb
+              bf/bf_enc rc4/rc4_skey rc4/rc4_enc""".split())]
 
     def xpc(self):
         """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""
@@ -768,7 +779,7 @@ class Libraries:
         }.items():
             units = [self.own(source) for source in sources.split()]
             if name == "corecrypto":
-                units += self.digest() + self.keyed()
+                units += self.digest() + self.keyed() + self.ciphers()
             if name == "system_asl":
                 root = self.src / "Libc"
                 units.append(Unit(root / "gen/oldsyslog.c",
