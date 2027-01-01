@@ -11,6 +11,7 @@
 // pieces, run, and taken back into them.
 #pragma once
 #include <corecrypto/ccdigest.h>
+#include <openssl/crypto.h>
 #include <string.h>
 
 #define DIGEST_COMPRESS(name, transform, context, state_size, block) \
@@ -21,6 +22,7 @@
 		for (unsigned long at = 0; at < blocks; at++) \
 			transform(&made, (const unsigned char *)data + at * block); \
 		memcpy(state, &made, state_size); \
+		OPENSSL_cleanse(&made, state_size); \
 	}
 
 #define DIGEST_RUN(name, openssl) \
