@@ -228,6 +228,7 @@ class AesModes(unittest.TestCase):
         openssl = WORK / "src/openssl"
         c_srcs = [
             HERE / "lib/aes_modes.c",
+            HERE / "lib/clear.c",
             openssl / "crypto/aes/aes_core.c",
         ]
         inc_dirs = [

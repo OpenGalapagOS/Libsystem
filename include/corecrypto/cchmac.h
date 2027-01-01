@@ -5,6 +5,7 @@
  * calls in CommonCrypto-600035's lib/CommonHMAC.c and from RFC 2104, not from corecrypto's source
  * or headers.
  */
+#include <corecrypto/cc.h>
 #include <corecrypto/ccdigest.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,7 +33,6 @@ typedef struct cchmac_ctx *cchmac_ctx_t;
 #ifdef __cplusplus
 extern "C" {
 #endif
-void cc_clear(size_t len, void *dst);
 void cchmac_init(const struct ccdigest_info *di, cchmac_ctx_t hc, size_t key_len, const void *key);
 void cchmac_update(const struct ccdigest_info *di, cchmac_ctx_t hc, size_t data_len,
 	const void *data);

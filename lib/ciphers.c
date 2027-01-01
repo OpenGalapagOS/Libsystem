@@ -3,6 +3,7 @@
 // modes (ECB, CBC, CFB, CFB8, CTR, OFB) called by CommonCrypto-600035.
 // Each mode is implemented once over a single-block transform callback so ciphers supply only
 // key setup and block encryption/decryption.
+#include <corecrypto/cc.h>
 #include <corecrypto/ccaes.h>
 #include <corecrypto/ccblowfish.h>
 #include <corecrypto/cccast.h>
@@ -13,6 +14,7 @@
 #include <openssl/aes.h>
 #include <openssl/blowfish.h>
 #include <openssl/cast.h>
+#include <openssl/crypto.h>
 #include <openssl/des.h>
 #include <openssl/rc2.h>
 #include <openssl/rc4.h>
@@ -173,9 +175,11 @@ static int cfb8_crypt(cccfb8_ctx *ctx, size_t nbytes, const void *in, void *out)
 	return CCERR_OK;
 }
 
+// The counter is the last 64 bits and does not carry into the rest, as the vectors in
+// CommonCrypto's own CommonCryptoSymCTR.c have it.
 static void ctr_increment(unsigned char *ctr, size_t bs)
 {
-	for (size_t i = bs; i > 0; i--) {
+	for (size_t i = bs; i > bs - 8; i--) {
 		if (++ctr[i - 1] != 0)
 			break;
 	}
@@ -263,19 +267,23 @@ static int des_init(void *ks, size_t key_len, const void *key)
 	DES_set_key_unchecked((const_DES_cblock *)key, ks);
 	return CCERR_OK;
 }
+// One block with DES_encrypt1 and not DES_ecb_encrypt, whose file asks for OpenSSL's I/O.
+static void des_block(const void *ks, const unsigned char *in, unsigned char *out, int enc)
+{
+	DES_LONG data[2] = {0, 0};
+	for (int i = 0; i < 8; i++)
+		data[i / 4] |= (DES_LONG)in[i] << (i % 4 * 8);
+	DES_encrypt1(data, (DES_key_schedule *)ks, enc);
+	for (int i = 0; i < 8; i++)
+		out[i] = (unsigned char)(data[i / 4] >> (i % 4 * 8));
+}
 static void des_enc_block(const void *ks, const unsigned char *in, unsigned char *out)
 {
-	unsigned char tmp[8];
-	memcpy(tmp, in, 8);
-	DES_ecb_encrypt((const_DES_cblock *)tmp, (DES_cblock *)out, (DES_key_schedule *)ks,
-		DES_ENCRYPT);
+	des_block(ks, in, out, DES_ENCRYPT);
 }
 static void des_dec_block(const void *ks, const unsigned char *in, unsigned char *out)
 {
-	unsigned char tmp[8];
-	memcpy(tmp, in, 8);
-	DES_ecb_encrypt((const_DES_cblock *)tmp, (DES_cblock *)out, (DES_key_schedule *)ks,
-		DES_DECRYPT);
+	des_block(ks, in, out, DES_DECRYPT);
 }
 static const struct cipher_desc des_desc = {
 	8, sizeof(DES_key_schedule), des_init, des_init, des_enc_block, des_dec_block
@@ -479,7 +487,7 @@ uint32_t ccdes_cbc_cksum(void *in, void *out, size_t length, void *key, size_t k
 	DES_set_key_unchecked((const_DES_cblock *)key, &ks);
 	DES_LONG res = DES_cbc_cksum((const unsigned char *)in, out != NULL ? (DES_cblock *)out : &last,
 		(long)length, &ks, &iv);
-	memset(&ks, 0, sizeof(ks));
+	cc_clear(sizeof(ks), &ks);
 	return (uint32_t)res;
 }
 
@@ -506,24 +514,13 @@ const struct ccrc4_info ccrc4_eay = {
 	.crypt = rc4_crypt_wrap,
 };
 
-// OpenSSL low-level DES helper shims (hidden visibility in lib/openssl/openssl/crypto.h).
+// What OpenSSL's check for weak keys compares with. Hidden, in lib/openssl/openssl/crypto.h.
 int CRYPTO_memcmp(const void *in_a, const void *in_b, size_t len)
 {
 	const unsigned char *a = (const unsigned char *)in_a;
 	const unsigned char *b = (const unsigned char *)in_b;
-	unsigned char x = 0;
+	volatile unsigned char x = 0;
 	for (size_t i = 0; i < len; i++)
 		x |= a[i] ^ b[i];
 	return x;
-}
-
-size_t OPENSSL_strlcpy(char *dst, const char *src, size_t siz)
-{
-	size_t slen = strlen(src);
-	if (siz > 0) {
-		size_t copy = slen < siz - 1 ? slen : siz - 1;
-		memcpy(dst, src, copy);
-		dst[copy] = '\0';
-	}
-	return slen;
 }

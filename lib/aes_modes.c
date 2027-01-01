@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AES-XTS (IEEE 1619), AES-GCM (NIST SP 800-38D), and AES-CCM (NIST SP 800-38C)
 // over OpenSSL's low-level AES_encrypt/AES_decrypt.
+#include <corecrypto/cc.h>
 #include <corecrypto/ccaes.h>
 #include <corecrypto/ccpad.h>
 #include <openssl/aes.h>
@@ -442,14 +443,13 @@ static int gcm_finalize_fn(ccgcm_ctx *ctx, size_t tag_nbytes, void *tag)
 	AES_encrypt(gc->j0, s, &gc->ks);
 	xor16(s, s, gc->ghash);
 
+	// The tag is written when decrypting too. CCCryptorGCMFinal reports success even for a wrong
+	// tag and leaves the comparison to the app, so the app must find the tag that was computed.
 	int rc = CCERR_OK;
-	if (gc->decrypt) {
-		if (ct_memcmp(s, (const unsigned char *)tag, tag_nbytes) != 0)
-			rc = CCMODE_INTEGRITY_FAILURE;
-	} else {
-		memcpy(tag, s, tag_nbytes);
-	}
-	memset(s, 0, sizeof(s));
+	if (gc->decrypt && ct_memcmp(s, (const unsigned char *)tag, tag_nbytes) != 0)
+		rc = CCMODE_INTEGRITY_FAILURE;
+	memcpy(tag, s, tag_nbytes);
+	cc_clear(sizeof(s), s);
 	gcm_reset_fn(ctx);
 	return rc;
 }
@@ -458,7 +458,7 @@ const struct ccmode_gcm *ccaes_gcm_encrypt_mode(void)
 {
 	static const struct ccmode_gcm m = {
 		.size = sizeof(struct gcm_ctx),
-		.block_size = 16,
+		.block_size = 1,
 		.init = gcm_enc_init,
 		.set_iv = gcm_set_iv_fn,
 		.gmac = gcm_gmac_fn,
@@ -473,7 +473,7 @@ const struct ccmode_gcm *ccaes_gcm_decrypt_mode(void)
 {
 	static const struct ccmode_gcm m = {
 		.size = sizeof(struct gcm_ctx),
-		.block_size = 16,
+		.block_size = 1,
 		.init = gcm_dec_init,
 		.set_iv = gcm_set_iv_fn,
 		.gmac = gcm_gmac_fn,
@@ -544,7 +544,7 @@ int ccgcm_one_shot(const struct ccmode_gcm *gcm, size_t key_len, const void *key
 		rc = gcm->gcm((ccgcm_ctx *)&ctx, nbytes, in, out);
 	if (rc == CCERR_OK)
 		rc = gcm->finalize((ccgcm_ctx *)&ctx, tag_len, tag);
-	memset(&ctx, 0, sizeof(ctx));
+	cc_clear(sizeof(ctx), &ctx);
 	return rc;
 }
 
@@ -736,7 +736,7 @@ static int ccm_finalize_fn(ccccm_ctx *ctx, ccccm_nonce *nonce_ctx, void *mac)
 	unsigned char *m = (unsigned char *)mac;
 	for (size_t i = 0; i < nc->mac_size; i++)
 		m[i] = (unsigned char)(nc->b[i] ^ s0[i]);
-	memset(s0, 0, sizeof(s0));
+	cc_clear(sizeof(s0), s0);
 	return CCERR_OK;
 }
 
@@ -753,7 +753,7 @@ const struct ccmode_ccm *ccaes_ccm_encrypt_mode(void)
 {
 	static const struct ccmode_ccm m = {
 		.size = sizeof(struct ccm_ctx),
-		.block_size = 16,
+		.block_size = 1,
 		.init = ccm_enc_init,
 		.set_iv = ccm_set_iv_fn,
 		.cbcmac = ccm_cbcmac_fn,
@@ -768,7 +768,7 @@ const struct ccmode_ccm *ccaes_ccm_decrypt_mode(void)
 {
 	static const struct ccmode_ccm m = {
 		.size = sizeof(struct ccm_ctx),
-		.block_size = 16,
+		.block_size = 1,
 		.init = ccm_dec_init,
 		.set_iv = ccm_set_iv_fn,
 		.cbcmac = ccm_cbcmac_fn,

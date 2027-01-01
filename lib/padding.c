@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // PKCS#7 and CBC-CTS3 padding routines called by CommonCrypto-600035's
 // lib/corecryptoSymmetricBridge.c.
+#include <corecrypto/cc.h>
 #include <corecrypto/ccpad.h>
 #include <stdint.h>
 #include <string.h>
@@ -57,7 +58,7 @@ void ccpad_pkcs7_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv 
 		memcpy(block, src, rem);
 	memset(block + rem, pad, bs - rem);
 	cbc->cbc(ctx, iv, 1, block, dst);
-	memset(block, 0, bs);
+	cc_clear(bs, block);
 }
 
 size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *iv,
@@ -83,7 +84,7 @@ size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_i
 		if (keep > 0)
 			memcpy(dst + (nblocks - 1) * bs, last, keep);
 	}
-	memset(last, 0, bs);
+	cc_clear(bs, last);
 	return unpadded;
 }
 
@@ -111,7 +112,7 @@ void ccpad_pkcs7_ecb_encrypt(const struct ccmode_ecb *ecb, ccecb_ctx *ctx,
 		memcpy(block, src, rem);
 	memset(block + rem, pad, bs - rem);
 	ecb->ecb(ctx, 1, block, dst);
-	memset(block, 0, bs);
+	cc_clear(bs, block);
 }
 
 size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *ecb, ccecb_ctx *ctx,
@@ -137,7 +138,7 @@ size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *ecb, ccecb_ctx *ctx,
 		if (keep > 0)
 			memcpy(dst + (nblocks - 1) * bs, last, keep);
 	}
-	memset(last, 0, bs);
+	cc_clear(bs, last);
 	return unpadded;
 }
 
@@ -190,9 +191,9 @@ void ccpad_cts3_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *
 	cbc->cbc(ctx, iv, 1, padded, dst + (full_blocks - 1) * bs);
 	memcpy(dst + full_blocks * bs, en_1, rem);
 
-	memset(pn_saved, 0, bs);
-	memset(en_1, 0, bs);
-	memset(padded, 0, bs);
+	cc_clear(bs, pn_saved);
+	cc_clear(bs, en_1);
+	cc_clear(bs, padded);
 }
 
 void ccpad_cts3_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *iv,
@@ -251,6 +252,6 @@ void ccpad_cts3_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *ctx, cccbc_iv *
 	memcpy(x + rem, d + rem, bs - rem);
 	cbc->cbc(ctx, iv, 1, x, dst + (full_blocks - 1) * bs);
 
-	memset(d, 0, bs);
-	memset(x, 0, bs);
+	cc_clear(bs, d);
+	cc_clear(bs, x);
 }

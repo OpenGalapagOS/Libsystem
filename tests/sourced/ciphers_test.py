@@ -365,9 +365,9 @@ class Ciphers(unittest.TestCase):
         openssl = WORK / "src/openssl"
         c_srcs = [
             HERE / "lib/ciphers.c",
+            HERE / "lib/clear.c",
             openssl / "crypto/aes/aes_core.c",
             openssl / "crypto/des/set_key.c",
-            openssl / "crypto/des/ecb_enc.c",
             openssl / "crypto/des/ecb3_enc.c",
             openssl / "crypto/des/des_enc.c",
             openssl / "crypto/des/cbc_cksm.c",
