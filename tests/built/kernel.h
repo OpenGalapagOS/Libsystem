@@ -107,7 +107,7 @@ static unsigned made(int kind)
 
 // Who wants to know that a port is gone.
 static struct asked {
-	unsigned port, notified;
+	unsigned port, notified, number;
 } asked_of[256];
 
 // What the kernel itself says to a port.
@@ -141,11 +141,36 @@ static void unused(unsigned name)
 	}
 }
 
+// Who asked for the port itself when its receiver lets go of it, gets it with what is in it. Whether one did.
+static int given_back(unsigned port)
+{
+	for (struct asked *one = asked_of; one < asked_of + 256; one++) {
+		if (one->port == port && one->number == 69 && thing(one->notified)) {
+			unsigned to = one->notified;
+			one->port = 0;
+			struct letter **last = &thing(to)->first, *its = calloc(1, sizeof(*its) + 40);
+			while (*last) {
+				last = &(*last)->next;
+			}
+			*last = its;
+			its->is_ours = 1;
+			its->size = 40;
+			memcpy(its->words, (unsigned[]){0x80000000 | 18 << 8, 40, 0, to, 0, 69, 1, port, 0, 16 << 16}, 40);
+			pthread_cond_broadcast(&changed);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void watch_no_more(unsigned port);
 static void unmade(struct thing *it)
 {
 	unsigned name = (unsigned)(it - things) << 8 | 3;
 	int was = it->kind;
+	if (was == PORT && given_back(name)) {
+		return;
+	}
 	it->kind = NOTHING;
 	while (it->first) {
 		struct letter *one = it->first;
@@ -166,7 +191,9 @@ static void unmade(struct thing *it)
 	for (struct asked *one = asked_of; was == PORT && one < asked_of + 256; one++) {
 		if (one->port == name) {
 			one->port = 0;
-			notify(one->notified, 72, name); // MACH_NOTIFY_DEAD_NAME
+			if (one->number == 72) {
+				notify(one->notified, 72, name); // MACH_NOTIFY_DEAD_NAME
+			}
 		}
 	}
 	watch_no_more(name);
@@ -746,6 +773,18 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 			unmade(it);
 		}
 		break;
+	case MACH << 16 | 40: // mach_port_get_attributes(task, name, flavor, out, how many): of how full it is
+		if (!(it = thing((unsigned)a[1])) || a[2] != 2) {
+			*got = NO_NAME;
+		} else {
+			int *out = memset((void *)a[3], 0, 40);
+			out[3] = it->limit;
+			for (struct letter *each = it->first; each; each = each->next) {
+				out[4]++;
+			}
+			*(unsigned *)a[4] = 10;
+		}
+		break;
 	case MACH << 16 | 76: // mach_port_type(task, name, type)
 		if (!(it = thing((unsigned)a[1]))) {
 			*got = NO_NAME;
@@ -755,7 +794,7 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		break;
 	case MACH << 16 | 77: // mach_port_request_notification(task, name, number, at once, port to tell, how, the last)
 		*(unsigned *)a[6] = 0;
-		if (a[2] != 72) { // Only that a port is gone is told.
+		if (a[2] != 72 && a[2] != 69) { // Of the others nobody is told.
 			break;
 		}
 		if (!thing((unsigned)a[1])) {
@@ -764,7 +803,7 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		}
 		for (struct asked *one = asked_of; one < asked_of + 256; one++) {
 			if (!one->port) {
-				*one = (struct asked){(unsigned)a[1], (unsigned)a[4]};
+				*one = (struct asked){(unsigned)a[1], (unsigned)a[4], (unsigned)a[2]};
 				break;
 			}
 		}
