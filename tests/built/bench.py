@@ -261,7 +261,7 @@ class Bench:
 
 # The tests that have one of the system's services in them: its objects, its first file, and where its headers are.
 NOTIFYD = ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")
-SERVICES = {"notifications.c": NOTIFYD, "settings.c": NOTIFYD}
+SERVICES = {"notifications.c": NOTIFYD, "settings.c": NOTIFYD, "pasteboard.c": NOTIFYD}
 # The tests that take a source of the system, and what they ask of the compiler for each processor.
 WITH_SOURCES = {"signed_blocks.c": {"arm64": ("-mcpu=apple-a12", "-Xclang", "-fptrauth-intrinsics"), "x86_64": ()}}
 
