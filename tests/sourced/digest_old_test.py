@@ -135,14 +135,14 @@ class OldDigests(unittest.TestCase):
         # MD5 and RIPEMD-160 are also in hashlib; MD2 and MD4 are checked against themselves given
         # the data at once, which is what the published examples above pin down.
         data = bytes((7 * at + at // 256) % 256 for at in range(300))
-        cases = [(name, 1000, data[:size]) for name in SIZES for size in range(300)]
+        cases = [(name, 1000, data[:size]) for name in SIZES for size in range(301)]
         cases += [(name, at_once, data) for name in SIZES
                   for at_once in (1, 7, 15, 16, 17, 63, 64, 65, 127, 128, 129)]
         for processor in PROCESSORS:
             with self.subTest(processor):
                 got = self.digests(processor, cases)
                 # The last length case of each digest is the whole data at once.
-                whole = {name: got[at * 300 + 299][0] for at, name in enumerate(SIZES)}
+                whole = {name: got[at * 301 + 300][0] for at, name in enumerate(SIZES)}
                 for (name, _, given), (digest, size, block) in zip(cases, got):
                     self.assertEqual((size, block), SIZES[name])
                     if name in ("md5", "rmd160"):
