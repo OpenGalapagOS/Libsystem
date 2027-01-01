@@ -27,6 +27,7 @@ struct ccdigest_info {
 	size_t state_size;
 	/* How much of the data is taken in at once, in bytes. */
 	size_t block_size;
+	/* Its name as DER has it, with the tag and the length: a signer is given the pointer alone. */
 	size_t oid_size;
 	const uint8_t *oid;
 	/* The hash state a digest starts from, state_size bytes. */

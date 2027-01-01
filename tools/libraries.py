@@ -707,11 +707,11 @@ class Libraries:
               bf/bf_enc rc4/rc4_skey rc4/rc4_enc""".split())]
 
     def numbers(self):
-        """The big numbers, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
+        """The big numbers and RSA, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
         root = self.src / "openssl"
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include crypto/bn")]
         return [
-            self.own("bignum.c", "-std=gnu17", *inside),
+            self.own("bignum.c", "-std=gnu17", *inside), self.own("rsa.c", "-std=gnu17", *inside),
             *(Unit(root / f"crypto/bn/bn_{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in """add asm conv ctx div exp gcd intern lib mod mont mul prime rand recp shift sqr
               word""".split())]
