@@ -24,7 +24,8 @@ OWN = ["-iwithsysroot", "/usr/local/include"]
 PRIVATE = [*OWN, "-iwithsysroot", "/System/Library/Frameworks/System.framework/PrivateHeaders"]
 # The programs that are built with the base, and where each is in the system.
 PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl", "notifyd": "/usr/sbin/notifyd",
-            "cfprefsd": "/usr/sbin/cfprefsd", "pboard": "/usr/libexec/pboard"}
+            "cfprefsd": "/usr/sbin/cfprefsd", "logd": "/usr/libexec/logd",
+            "pboard": "/usr/libexec/pboard"}
 # A library that is linked before those it calls: a name nobody has is left open.
 ANY_NAME = "-Wl,-undefined,dynamic_lookup"
 COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
@@ -771,7 +772,7 @@ class Libraries:
         for name, sources in {
             "corecrypto": "random.c",
             "system_coreservices": "coreservices.c",
-            "system_trace": "trace.c",
+            "system_trace": "trace.m trace_text.c activity.m",
             "system_sanitizers": "sanitizers.c",
             "system_sandbox": "sandbox.c",
             "system_configuration": "configuration.c",
@@ -783,7 +784,8 @@ class Libraries:
             if name == "system_asl":
                 root = self.src / "Libc"
                 units.append(Unit(root / "gen/oldsyslog.c",
-                                  [*self.LIBC, *self.NORMAL, *includes(root, ". include gen")]))
+                                  [*self.LIBC, *self.NORMAL, *includes(root, ". include gen"),
+                                   *(f"-D{name}=_syslog_{name}" for name in ("socket", "connect", "send"))]))
             self.member(name, self.b.compile(name, units, flags))
 
     # dyld
@@ -914,7 +916,7 @@ class Libraries:
         for name, (objects, arguments, version) in self.members.items():
             others = [path for other, path in first.items()
                       if other != name and pathlib.Path(path).exists()]
-            if name in ("dispatch", "xpc"):
+            if name in ("dispatch", "xpc", "system_trace"):
                 others.append(str(self.b.first) + "/usr/lib/libobjc.A.dylib")
             self.final(name, objects, f"{SYSTEM}/lib{name}.dylib",
                        [*arguments, "-Wl,-umbrella,System", "-Wl,-dead_strip_dylibs", *others],
@@ -960,7 +962,7 @@ class Libraries:
                     [tree, "-Wl,-undefined,error", system])
         self.notifyd([tree, system])
         # The first process, its command and its services, of launchd's repository.
-        for name in ("launchd", "launchctl", "cfprefsd", "pboard"):
+        for name in ("launchd", "launchctl", "cfprefsd", "logd", "pboard"):
             sources = sorted((self.src / "launchd" / name).glob("*.c"))
             objects = self.b.compile(name, [Unit(source, []) for source in sources], [
                 "-Os", "-std=gnu17", "-fblocks", *PRIVATE])
