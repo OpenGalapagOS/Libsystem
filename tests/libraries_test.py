@@ -3,6 +3,7 @@
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
@@ -35,6 +36,67 @@ class Doubles(unittest.TestCase):
         # openlibm has the last two itself.
         names = {"ceil", "__fpclassifyl", "__fpclassify", "fdim", "fdiml", "scalbln", "scalblnl"}
         self.assertEqual(list(libraries.doubles(names)), [])
+
+
+class Aliases(unittest.TestCase):
+    def test_o_fr6_only_lines_of_two_words_with_the_prefix_are_aliases(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = pathlib.Path(name) / "aliases"
+            path.write_text("""# a comment
+
+_libc_foo _foo
+_libc_bar _bar # what it is
+other_name _other
+oneword
+three words here
+""")
+            self.assertEqual(libraries.aliases(path, "_libc_"), [
+                "-Wl,-alias,_libc_foo,_foo",
+                "-Wl,-alias,_libc_bar,_bar",
+            ])
+            self.assertEqual(libraries.aliases(path), [
+                "-Wl,-alias,_libc_foo,_foo",
+                "-Wl,-alias,_libc_bar,_bar",
+                "-Wl,-alias,other_name,_other",
+            ])
+
+
+class Declared(unittest.TestCase):
+    def test_o_fr6_every_header_is_read_and_comments_declare_nothing(self):
+        with tempfile.TemporaryDirectory() as name:
+            include = pathlib.Path(name) / "usr/include"
+            include.mkdir(parents=True)
+            (include / "math.h").write_text("""extern double sin(double);
+extern double
+    cos(double);
+/*
+extern double hidden(double);
+*/
+// extern double also_hidden(double);
+double not_extern(double);
+""")
+            (include / "fenv.h").write_text("extern int fegetround(void);\n")
+            (include / "complex.h").write_text("extern double complex cexp(double complex);\n")
+            self.assertEqual(libraries.declared(pathlib.Path(name)),
+                             {"sin", "cos", "fegetround", "cexp"})
+
+
+class CmakeList(unittest.TestCase):
+    def test_o_fr6_the_first_list_of_that_name_is_read_without_its_comments(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = pathlib.Path(name) / "CMakeLists.txt"
+            path.write_text("""# set(SOURCES commented.c)
+set(SOURCES_EXTRA extra.c)
+set(SOURCES
+    a.c
+    b.c # the second
+    # c.c
+)
+set(SOURCES later.c)
+set(OTHER other.c)
+""")
+            self.assertEqual(libraries.cmake_list(path, "SOURCES"), ["a.c", "b.c"])
+            self.assertEqual(libraries.cmake_list(path, "OTHER"), ["other.c"])
 
 
 if __name__ == "__main__":
