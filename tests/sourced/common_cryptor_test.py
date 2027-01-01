@@ -30,6 +30,9 @@ AVAILABILITY = "#pragma once\n" + "".join(f"#define {name}(...)\n" for name in (
     "__OSX_AVAILABLE_BUT_DEPRECATED", "__OSX_AVAILABLE_BUT_DEPRECATED_MSG"))
 HEADERS = {
     "os/availability.h": AVAILABILITY,
+    "AssertMacros.h": """#pragma once
+#define require_action(assertion, label, action) do { if (!(assertion)) { action; goto label; } } while (0)
+""",
     "Availability.h": AVAILABILITY,
     "os/log.h": "#pragma once\n",
     "os/assumes.h": "#pragma once\n",
@@ -43,8 +46,12 @@ void dispatch_once_f(dispatch_once_t *, void *, dispatch_function_t);
     "corecrypto/ccn.h": "#pragma once\n#include <corecrypto/cc.h>\n#include <stdint.h>\ntypedef uint64_t cc_unit;\n",
 }
 
-TESTS = {name: f"CommonCrypto{name}" for name in """SymECB SymCBC SymCFB SymOFB SymCTR SymXTS SymGCM SymCCM
-    SymRC2 SymRegression SymOffset SymZeroLength OutputLength NoPad CTSPadding Reset Blowfish""".split()}
+TESTS = {
+    **{name: f"CommonCrypto{name}" for name in """SymECB SymCBC SymCFB SymOFB SymCTR SymXTS SymGCM SymCCM
+    SymRC2 SymRegression SymOffset SymZeroLength OutputLength NoPad CTSPadding Reset Blowfish""".split()},
+    "CMac": "CommonCMac",
+    "SymmetricWrap": "CommonCryptoSymmetricWrap",
+}
 
 PROGRAM = """#include "testmore.h"
 #include <stdio.h>
@@ -63,6 +70,8 @@ unsigned cc_rand(unsigned max) { return max ? (unsigned)rand() %% max : 0; }
 cc_unit cc_rand_unit(void) { return (cc_unit)rand(); }
 int timingsafe_bcmp(const void *a, const void *b, size_t count) { return memcmp(a, b, count); }
 int fpurge(FILE *file) { return 0; }
+size_t strlcpy(char *d, const char *s, size_t n) { size_t l = strlen(s); if (n) { size_t c = l < n - 1 ? l : n - 1; memcpy(d, s, c); d[c] = 0; } return l; }
+size_t strlcat(char *d, const char *s, size_t n) { size_t dl = strnlen(d, n); if (dl == n) return n + strlen(s); return dl + strlcpy(d + dl, s, n - dl); }
 
 // An app that checks the tag itself has to find the one that was computed, not the one it passed.
 static int old_gcm(void)
@@ -108,10 +117,10 @@ class CommonCryptor(unittest.TestCase):
         jobs = [(path, common) for path in (
             folder / "program.c",
             *(COMMON / f"lib/{file}.c" for file in (
-                "CommonCryptor", "CommonCryptorGCM", "CommonCryptorDES", "corecryptoSymmetricBridge")),
+                "CommonCryptor", "CommonCryptorGCM", "CommonCryptorDES", "CommonCMAC", "CommonSymmetricKeywrap", "corecryptoSymmetricBridge")),
             *(regression / f"CommonCrypto/{test}.c" for test in (*TESTS.values(), "CCCryptorTestFuncs")),
             regression / "util/testbyteBuffer.c", regression / "test/testmore.c")]
-        jobs += [(HERE / f"lib/{file}.c", lower) for file in ("ciphers", "padding", "aes_modes", "clear")]
+        jobs += [(HERE / f"lib/{file}.c", lower) for file in ("ciphers", "padding", "aes_modes", "cmac", "wrap", "clear")]
         jobs += [(OPENSSL / f"crypto/{file}.c", ["-w", *lower[2:], f"-I{(OPENSSL / 'crypto' / file).parent}"])
                  for file in """aes/aes_core des/set_key des/ecb3_enc des/des_enc des/cbc_cksm
                  cast/c_skey cast/c_ecb cast/c_enc rc2/rc2_skey rc2/rc2_ecb rc2/rc2_cbc bf/bf_skey bf/bf_ecb
@@ -143,8 +152,8 @@ class CommonCryptor(unittest.TestCase):
                 for place in ("CommonCrypto", "CommonNumerics"):
                     (folder / "headers" / place / path.name).symlink_to(path)
             (folder / "program.c").write_text(PROGRAM % {
-                "declarations": "".join(f"int {test}(int, char *const *);\n" for test in TESTS.values()),
-                "entries": "".join(f'{{"{name}", {test}}}, ' for name, test in TESTS.items())})
+                "declarations": "".join(f"int {test}(int, char *const *);\n" for test in ("CommonSymmetricWrap" if k == "SymmetricWrap" else v for k, v in TESTS.items())),
+                "entries": "".join(f'{{"{name}", {fn}}}, ' for name, fn in ((k, "CommonSymmetricWrap" if k == "SymmetricWrap" else v) for k, v in TESTS.items()))})
             for processor, (compiler, runner) in PROCESSORS.items():
                 if not all(shutil.which(tool[0]) for tool in (compiler, runner) if tool):
                     continue

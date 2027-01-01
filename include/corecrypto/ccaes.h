@@ -2,6 +2,11 @@
 #pragma once
 #include <corecrypto/ccmode.h>
 
+#define CCAES_BLOCK_SIZE 16
+#define CCAES_KEY_SIZE_128 16
+#define CCAES_KEY_SIZE_192 24
+#define CCAES_KEY_SIZE_256 32
+
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -17,6 +17,11 @@
 #endif
 
 typedef struct { uint64_t word; } ccecb_ctx;
+#include <corecrypto/cc.h>
+#define ccecb_ctx_decl(size, name) ccecb_ctx name[cc_ctx_n(ccecb_ctx, (size))]
+#define ccecb_ctx_clear(size, name) cc_clear((size), (name))
+
+
 typedef struct { uint64_t word; } cccbc_ctx;
 typedef struct { uint64_t word; } cccbc_iv;
 typedef struct { uint64_t word; } cccfb_ctx;
