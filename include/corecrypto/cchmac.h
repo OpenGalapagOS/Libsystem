@@ -20,9 +20,10 @@ typedef struct cchmac_ctx *cchmac_ctx_t;
 /*
  * CommonHMAC.c passes HMAC_MAX_STATE_SIZE (64, SHA-512's digest size) and HMAC_MAX_BLOCK_SIZE (128)
  * inside _NewHmacContext, which must fit in CCHmacContext (384 bytes) alongside an 8-byte pointer.
- * Because our HMAC holds a full ccdigest_ctx (up to 216 bytes for SHA-512) plus the block-sized
- * outer key pad (128 bytes), state_size + 2 * block_size + 40 yields 360 bytes for SHA-512
- * (368 bytes with the pointer, under 384) and covers SHA-1/224/256/384/512 alike.
+ * Because our HMAC holds a full ccdigest_ctx (208 bytes for SHA-512: its 64-byte hash state, a
+ * 128-byte block and the rest) plus the block-sized outer key pad (128 bytes), state_size +
+ * 2 * block_size + 40 yields 360 bytes for SHA-512 (368 bytes with the pointer, under 384) and
+ * covers SHA-1/224/256/384/512 alike.
  */
 #define cchmac_ctx_size(state_size, block_size) ((state_size) + 2 * (block_size) + 40)
 

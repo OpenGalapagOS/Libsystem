@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // HMAC (RFC 2104) built solely over our ccdigest_* interface, with no direct OpenSSL calls.
-// Layout inside cchmac_ctx: [0, di->state_size) holds the inner ccdigest_ctx (8-byte aligned),
-// and [di->state_size, di->state_size + di->block_size) holds the outer key pad (opad).
+// Layout inside cchmac_ctx: the inner ccdigest_ctx first (ccdigest_di_size(di) bytes, 8-byte
+// aligned), then the outer key pad (opad) of di->block_size bytes.
 #include <corecrypto/cchmac.h>
 #include <string.h>
 
@@ -12,7 +12,7 @@ static ccdigest_ctx_t inner_of(cchmac_ctx_t hc)
 
 static unsigned char *opad_of(const struct ccdigest_info *di, cchmac_ctx_t hc)
 {
-	return (unsigned char *)hc + di->state_size;
+	return (unsigned char *)hc + ccdigest_di_size(di);
 }
 
 void cchmac_init(const struct ccdigest_info *di, cchmac_ctx_t hc, size_t key_len, const void *key)
