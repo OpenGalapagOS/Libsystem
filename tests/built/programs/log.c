@@ -120,7 +120,7 @@ int bench_main(void)
 	uint64_t thread = 0;
 	pthread_threadid_np(NULL, &thread);
 	os_log_error(OS_LOG_DEFAULT, "first");
-	snprintf(line, sizeof(line), " Error   test[%d:%llu] first", getpid(), thread);
+	snprintf(line, sizeof(line), " Error   test[%d:%llu] (test.dylib) first", getpid(), thread);
 	CHECK(has(line));
 	SAME(programs[0].starts, 1);
 	struct tm parts = {};

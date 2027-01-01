@@ -142,15 +142,23 @@ static void asks(ucontext_t *context)
 
 // Memory from low addresses upward, as macOS gives it: libmalloc keeps some in 32 bits. What is given back
 // is not given again.
-static long memory(unsigned long at, unsigned long size, unsigned long mask, int fixed)
+//
+// The flags are the kernel's: 1 for any address, without which the address is meant, and 0x4000 when what is
+// there is to go.
+static long memory(unsigned long at, unsigned long size, unsigned long mask, int how)
 {
 	static unsigned long next = 0x2000000000;
 	static pthread_mutex_t one_at_a_time = PTHREAD_MUTEX_INITIALIZER;
 	const int both = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
 	unsigned long whole = (size + 0x3FFF) & ~0x3FFFul, got;
 
-	if (fixed) {
-		return (long)mmap((void *)at, whole, both, flags | MAP_FIXED, -1, 0);
+	if (!(how & 1)) {
+		got = (unsigned long)mmap((void *)at, whole, both, flags | (how & 0x4000 ? MAP_FIXED : MAP_FIXED_NOREPLACE), -1, 0);
+		if (got != at && got != -1ul) { // in qemu the address is only a wish
+			munmap((void *)got, whole);
+			return -1;
+		}
+		return (long)got;
 	}
 	mask |= 0x3FFF;
 	// An address that is only wished for, and what is after it.
@@ -160,11 +168,21 @@ static long memory(unsigned long at, unsigned long size, unsigned long mask, int
 			return at;
 		}
 	}
-	pthread_mutex_lock(&one_at_a_time);
-	at = (next + mask) & ~mask;
-	next = at + whole + 0x4000;
-	pthread_mutex_unlock(&one_at_a_time);
-	return (long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
+	// What was made longer where it was may be in the way.
+	for (int tries = 0; tries < 10000; tries++) {
+		pthread_mutex_lock(&one_at_a_time);
+		at = (next + mask) & ~mask;
+		next = at + whole + 0x4000;
+		pthread_mutex_unlock(&one_at_a_time);
+		got = (unsigned long)mmap((void *)at, whole, both, flags | MAP_FIXED_NOREPLACE, -1, 0);
+		if (got == at) {
+			return at;
+		}
+		if (got != -1ul) {
+			munmap((void *)got, whole);
+		}
+	}
+	return -1;
 }
 
 // Numbers sysctlbyname(3) is asked for.
@@ -218,19 +236,30 @@ static int message(int number, unsigned *m)
 			long offset;
 			int copy, protection;
 		} *map = (void *)(m + 12);
-		long at = memory(map->at, map->size, map->mask, !(map->flags & 1));
+		long at = memory(map->at, map->size, map->mask, map->flags);
 		if (at != -1) {
 			mprotect((void *)at, map->size, map->protection);
 		}
 		m[8] = at == -1 ? 3 : 0;
 		memcpy(m + 9, &at, 8);
 		m[1] = 44;
+	} else if (number == 4807) { // mach_vm_copy(from, size, to)
+		unsigned long what[3];
+		memcpy(what, m + 8, sizeof(what));
+		memmove((void *)what[2], (void *)what[0], what[1]);
+		m[8] = 0;
+		m[1] = 36;
+	} else if (number == 3405) { // task_info: nothing has been counted
+		m[8] = 0;
+		m[9] = first < 64 ? first : 64;
+		memset(m + 10, 0, 4 * m[9]);
+		m[1] = 40 + 4 * m[9];
 	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, and _synchronize
 		// Nothing interrupts a thread.
 		m[8] = 0;
 		m[1] = 36;
 	} else if (number == 4822) { // mach_vm_deferred_reclamation_buffer_allocate(length, longest)
-		long at = memory(0, 256 + 16ul * m[9], 0, 0);
+		long at = memory(0, 256 + 16ul * m[9], 0, 1);
 		m[8] = 0;
 		memcpy(m + 9, &at, 8);
 		// When the kernel next wants to know what can be taken back: never.
@@ -243,7 +272,7 @@ static int message(int number, unsigned *m)
 			int flags;
 			unsigned long from;
 		} *map = (void *)(m + 12);
-		long at = memory(map->at, map->size, map->mask, !(map->flags & 1));
+		long at = memory(map->at, map->size, map->mask, map->flags);
 		memcpy((void *)at, (void *)map->from, map->size);
 		mprotect((void *)at, map->size, PROT_READ | PROT_EXEC);
 		m[8] = 0;
@@ -348,6 +377,12 @@ static int files(int number, unsigned long *a, long *got)
 		return 1;
 	case 230: // poll. What may come has the same numbers on Linux.
 		*got = poll((void *)a[0], (unsigned)a[1], (int)a[2]);
+		return 1;
+	case 90: // dup2
+		*got = dup2((int)a[0], (int)a[1]);
+		return 1;
+	case 83: // setitimer: no alarm is given, as the bench has one of its own
+		*got = 0;
 		return 1;
 	case 3: // read
 	case 396:
@@ -481,7 +516,14 @@ static int files(int number, unsigned long *a, long *got)
 			    other + (realpath(getenv("BENCH_FILES"), room) ? strlen(room) : 0));
 		}
 		return 1;
-	case 197: // mmap(where, size, how, kind, file, from), of a file
+	case 197: // mmap(where, size, how, kind, file, from)
+		if (a[3] & 0x1000) { // of no file
+			*got = memory(a[0], a[1], 0, a[3] & 0x10 ? 0x4000 : 1);
+			if (*got != -1) {
+				mprotect((void *)*got, a[1], (int)a[2]);
+			}
+			return 1;
+		}
 		*got = (long)mmap(NULL, a[1], (int)a[2], (int)a[3] & 3, (int)a[4], (long)a[5]);
 		return 1;
 	case 234: // getxattr(path, name, value, size, position, options), where an option is not to follow a link
@@ -685,7 +727,7 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case UNIX << 16 | 73: // munmap
 		return munmap((void *)a[0], a[1]);
 	case MACH << 16 | 10: // mach_vm_allocate(task, address, size, flags)
-		got = memory(*(unsigned long *)a[1], a[2], 0, !(a[3] & 1));
+		got = memory(*(unsigned long *)a[1], a[2], 0, (int)a[3]);
 		if (got == -1) {
 			return 3; // no space
 		}
@@ -696,7 +738,7 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 	case MACH << 16 | 14: // mach_vm_protect(task, address, size, is the most, protection)
 		return mprotect((void *)a[1], a[2], (int)a[4]) ? 1 : 0;
 	case MACH << 16 | 15: // mach_vm_map(task, address, size, mask, flags, protection)
-		got = memory(*(unsigned long *)a[1], a[2], a[3], !(a[4] & 1));
+		got = memory(*(unsigned long *)a[1], a[2], a[3], (int)a[4]);
 		if (got == -1) {
 			return 3;
 		}

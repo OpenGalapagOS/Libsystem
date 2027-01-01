@@ -610,7 +610,7 @@ static int begin(unsigned long function, unsigned long thread, unsigned long sta
 	return pthread_create(&theirs_is, &detached, begun, its);
 }
 
-static long memory(unsigned long at, unsigned long size, unsigned long mask, int fixed);
+static long memory(unsigned long at, unsigned long size, unsigned long mask, int how);
 
 // Events of a kqueue, as far as libdispatch has them without files: timers, and what the program tells itself.
 // There is the queue of the process, 0, and one for each serial queue (a workloop). One thread at a time has the
@@ -644,7 +644,7 @@ static int begin_worker(unsigned class_of, const struct event *event, unsigned l
 {
 	// The class of it is a bit of 8 to 13, and 31 says that there may be more threads than processors.
 	unsigned flags = 0x00040000 | 0x00200000 | 0x00004000 | __builtin_ffs(class_of >> 8 & 0x3F) | (class_of >> 31) << 16;
-	unsigned long size = 0x80000, stack = (unsigned long)memory(0, size + told_of_threads.size, 0, 0);
+	unsigned long size = 0x80000, stack = (unsigned long)memory(0, size + told_of_threads.size, 0, 1);
 	unsigned long top = stack + size - 0x80, more[] = {stack, 0, flags, 0};
 
 	if (event) {

@@ -154,6 +154,7 @@ class Bench:
                 if section.name == "__text":
                     self.stop_asking(image, begin, end)
         listed = self.test.exports.get("_bench_images")
+        assert len(self.order) < 96, "dyld.c has no room for so many libraries"
         for number, image in enumerate(self.order):
             objc = any(section.name == "__objc_imageinfo" for section in image.file.sections)
             self.test.write(listed + 128 * number, "<3Q104s", image.base, len(image.memory), objc,
