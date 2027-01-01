@@ -11,6 +11,7 @@ not here: `build.py fetch` gets them at the pinned revision, and applies the pat
 | `libdispatch/` | Apple's Grand Central Dispatch |
 | `Libinfo/` | Apple's Libinfo |
 | `Libnotify/` | Apple's Libnotify |
+| `swift-corelibs-libdispatch/` | the runtime of blocks of swift-corelibs-libdispatch |
 | `libmalloc/` | Apple's memory allocation |
 | `objc4/` | Apple's Objective-C runtime |
 | `xnu/` | `libsyscall` of Apple's XNU, which is the library `libsystem_kernel` |

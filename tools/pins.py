@@ -8,8 +8,8 @@ import tomllib
 
 # The sources of this repository's libraries, by their names in versions.toml. The two at the end
 # are for the build alone.
-SOURCES = """xnu dyld Libc libpthread libmalloc Libsystem objc4 libclosure libdispatch libplatform
-    Libinfo Libnotify copyfile removefile libutil architecture Librpcsvc libresolv cctools Libm
+SOURCES = """xnu dyld Libc libpthread libmalloc Libsystem objc4 swift-corelibs-libdispatch libdispatch
+    libplatform Libinfo Libnotify copyfile removefile libutil architecture Librpcsvc libresolv cctools Libm
     CarbonHeaders llvm openlibm openssl mig AvailabilityVersions""".split()
 
 
@@ -50,8 +50,8 @@ def load(galapagos):
         if name not in known:
             raise ValueError(f"GalapagOS does not pin {name}")
         source = known[name]
-        # Libc-1752.120.2, llvmorg-20.1.8, v0.8.7
-        number = re.search(r"(?:^v|-)(\d+(?:\.\d+)*)$", source["tag"])
+        # Libc-1752.120.2, llvmorg-20.1.8, v0.8.7, swift-6.4.4-RELEASE
+        number = re.search(r"(?:^v|-)(\d+(?:\.\d+)*)(?:-RELEASE)?$", source["tag"])
         if not number:
             raise ValueError(f"the tag of {name} has no version: {source['tag']}")
         pins |= {f"{name}_url": source["url"], f"{name}_revision": source["commit"],

@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
 
@@ -58,11 +59,12 @@ class Licences(unittest.TestCase):
                       (self.into / "CarbonHeaders.txt").read_text(encoding="utf-8"))
 
     def test_o_nfr1_an_empty_place_for_a_licence_is_none(self):
-        for name in ("libclosure", "other"):
+        for name in ("known", "other"):
             self.file(f"{name}/x.c", "/* Copyright (c) Apple\n * @APPLE_LLVM_LICENSE_HEADER@\n */\n")
-        self.assertEqual(licences.write(self.src, {}, self.into), ["other"])
+        with unittest.mock.patch.dict(licences.OPEN, {"known": "This is not to be handed on.\n"}):
+            self.assertEqual(licences.write(self.src, {}, self.into), ["other"])
         self.assertIn("not to be handed on",
-                      (self.into / "libclosure.txt").read_text(encoding="utf-8"))
+                      (self.into / "known.txt").read_text(encoding="utf-8"))
 
     def test_o_nfr1_a_source_that_names_no_licence_is_told(self):
         self.file("nothing/x.c", "int x; /* a comment */\n")
