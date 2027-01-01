@@ -159,6 +159,109 @@ class Sources(unittest.TestCase):
                 ("synced/skip.c", ""),
             ])
 
+    def test_o_fr6_sources_keeps_target_exceptions_separate(self):
+        text = """
+        {
+            rootObject = ROOT;
+            objects = {
+                ROOT = { isa = PBXProject; mainGroup = MAIN; };
+                MAIN = { isa = PBXGroup; children = ( SYNC, ); };
+                SYNC = {
+                    isa = PBXFileSystemSynchronizedRootGroup;
+                    path = synced;
+                    exceptions = ( EXC_A, EXC_B, );
+                };
+                EXC_A = {
+                    isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+                    target = T_A;
+                    membershipExceptions = ( only_b.c, );
+                };
+                EXC_B = {
+                    isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+                    target = T_B;
+                    membershipExceptions = ( only_a.c, );
+                };
+                T_A = {
+                    isa = PBXNativeTarget;
+                    name = TargetA;
+                    buildPhases = ( );
+                    fileSystemSynchronizedGroups = ( SYNC, );
+                };
+                T_B = {
+                    isa = PBXNativeTarget;
+                    name = TargetB;
+                    buildPhases = ( );
+                    fileSystemSynchronizedGroups = ( SYNC, );
+                };
+            };
+        }
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "synced").mkdir()
+            for rel in ("common.c", "only_a.c", "only_b.c"):
+                (root / "synced" / rel).write_text("", encoding="utf-8")
+            project = pbxproj.Project(write_project(root, text))
+            self.assertEqual(project.sources("TargetA"), [
+                ("synced/common.c", ""),
+                ("synced/only_a.c", ""),
+            ])
+            self.assertEqual(project.sources("TargetB"), [
+                ("synced/common.c", ""),
+                ("synced/only_b.c", ""),
+            ])
+
+    def test_o_fr6_sources_prefixes_project_dir_path_except_source_root(self):
+        text = """
+        {
+            rootObject = ROOT;
+            objects = {
+                ROOT = {
+                    isa = PBXProject;
+                    mainGroup = MAIN;
+                    projectDirPath = "sub/dir";
+                };
+                MAIN = { isa = PBXGroup; children = ( SRC, ); };
+                SRC = { isa = PBXGroup; path = src; children = ( IN_GRP, AT_ROOT, ); };
+                IN_GRP = { isa = PBXFileReference; path = in_group.c; };
+                AT_ROOT = { isa = PBXFileReference; sourceTree = SOURCE_ROOT; path = at_root.c; };
+                BF_GRP = { isa = PBXBuildFile; fileRef = IN_GRP; };
+                BF_ROOT = { isa = PBXBuildFile; fileRef = AT_ROOT; };
+                PH = { isa = PBXSourcesBuildPhase; files = ( BF_GRP, BF_ROOT, ); };
+                TGT = { isa = PBXNativeTarget; name = Demo; buildPhases = ( PH, ); };
+            };
+        }
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            project = pbxproj.Project(write_project(pathlib.Path(tmp), text))
+            self.assertEqual(project.sources("Demo"), [
+                ("at_root.c", ""),
+                ("sub/dir/src/in_group.c", ""),
+            ])
+
+    def test_o_fr6_sources_skips_missing_file_refs_and_entries_without_ref(self):
+        text = """
+        {
+            rootObject = ROOT;
+            objects = {
+                ROOT = { isa = PBXProject; mainGroup = MAIN; };
+                MAIN = { isa = PBXGroup; children = ( GOOD, ); };
+                GOOD = { isa = PBXFileReference; path = good.c; };
+                ORPHAN = { isa = PBXFileReference; path = orphan.c; };
+                BF_GOOD = { isa = PBXBuildFile; fileRef = GOOD; };
+                BF_ORPHAN = { isa = PBXBuildFile; fileRef = ORPHAN; };
+                BF_NOREF = { isa = PBXBuildFile; };
+                PH = { isa = PBXSourcesBuildPhase; files = ( BF_GOOD, BF_ORPHAN, BF_NOREF, ); };
+                TGT = { isa = PBXNativeTarget; name = Demo; buildPhases = ( PH, ); };
+            };
+        }
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            project = pbxproj.Project(write_project(pathlib.Path(tmp), text))
+            self.assertEqual(project.sources("Demo"), [
+                ("good.c", ""),
+            ])
+
 
 if __name__ == "__main__":
     unittest.main()
