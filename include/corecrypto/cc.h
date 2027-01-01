@@ -9,6 +9,16 @@
 
 #define CC_MIN(a, b) ((a) < (b) ? (a) : (b))
 
+#ifndef CCERR_OK
+#define CCERR_OK 0
+#endif
+#ifndef CCERR_VALID_SIGNATURE
+#define CCERR_VALID_SIGNATURE 0
+#endif
+#ifndef CCERR_INVALID_SIGNATURE
+#define CCERR_INVALID_SIGNATURE -1
+#endif
+
 /* Writes a word out big-endian, as CommonDigest.c lays a length and a hash into a block. */
 #define CC_STORE32_BE(word, out) \
 	do { \
@@ -32,6 +42,8 @@ extern "C" {
 #endif
 /* Zeros memory that held a secret. The compiler may not leave it out. */
 void cc_clear(size_t len, void *dst);
+/* Constant-time byte comparison; returns 0 if equal, non-zero otherwise. */
+int cc_cmp_safe(size_t num, const void *s1, const void *s2);
 #ifdef __cplusplus
 }
 #endif
