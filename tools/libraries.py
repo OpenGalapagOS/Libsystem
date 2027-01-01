@@ -696,7 +696,8 @@ class Libraries:
         root = self.src / "openssl"
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
         return [
-            *(self.own(f"{name}.c", "-std=gnu17", *inside) for name in ("ciphers", "padding", "aes_modes")),
+            *(self.own(f"{name}.c", "-std=gnu17", *inside) for name in """ciphers padding aes_modes cmac wrap
+              chacha""".split()),
             *(Unit(root / f"crypto/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in """aes/aes_core des/set_key des/ecb3_enc des/des_enc des/cbc_cksm
               cast/c_skey cast/c_ecb cast/c_enc rc2/rc2_skey rc2/rc2_ecb rc2/rc2_cbc bf/bf_skey bf/bf_ecb

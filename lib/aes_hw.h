@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Internal hardware-accelerated AES and GHASH helpers (x86_64 AES-NI/PCLMUL, arm64 NEON AES/PMULL).
+// With AES_SOFTWARE they stay out, so that the tests reach the C below them on any computer.
 #pragma once
 
 #include <openssl/aes.h>
@@ -7,7 +8,11 @@
 #include <stdint.h>
 #include <string.h>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(AES_SOFTWARE)
+
+static inline int aes_hw_available(void) { return 0; }
+
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <cpuid.h>
 #include <smmintrin.h>
 #include <wmmintrin.h>
@@ -166,26 +171,30 @@ static inline void ghash_hw_mul(unsigned char x[16], const unsigned char h[16])
 #include <arm_neon.h>
 
 #define AES_HW_ARM64 1
+#if defined(__clang__)
+#define ARM_CRYPTO __attribute__((target("aes")))
+#else
+#define ARM_CRYPTO __attribute__((target("+crypto")))
+#endif
 
+#if defined(__APPLE__)
+// Every arm64 processor macOS runs on has them.
+static inline int aes_hw_available(void) { return 1; }
+#else
+#include <sys/auxv.h>
 static inline int aes_hw_available(void)
 {
-#if defined(__APPLE__)
-	return 1;
-#elif defined(__ARM_FEATURE_AES) && defined(__ARM_FEATURE_CRYPTO)
-	return 1;
-#else
-	return 0;
-#endif
+	return (getauxval(AT_HWCAP) & (1 << 3 | 1 << 4)) == (1 << 3 | 1 << 4); // AES and PMULL
 }
+#endif
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline uint8x16_t aes_neon_load_rk(const unsigned int *rk)
 {
-	uint32x4_t w = vld1q_u32(rk);
-	return vreinterpretq_u8_u32(vrev32q_u8(vreinterpretq_u8_u32(w)));
+	return vrev32q_u8(vld1q_u8((const unsigned char *)rk));
 }
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline void aes_ni_enc_block(const AES_KEY *ks, const unsigned char in[16], unsigned char out[16])
 {
 	const int nr = ks->rounds;
@@ -198,7 +207,7 @@ static inline void aes_ni_enc_block(const AES_KEY *ks, const unsigned char in[16
 	vst1q_u8(out, x);
 }
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline void aes_ni_dec_block(const AES_KEY *ks, const unsigned char in[16], unsigned char out[16])
 {
 	const int nr = ks->rounds;
@@ -211,7 +220,7 @@ static inline void aes_ni_dec_block(const AES_KEY *ks, const unsigned char in[16
 	vst1q_u8(out, x);
 }
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline void aes_ni_cbc_encrypt(const AES_KEY *ks, unsigned char iv[16],
 	size_t nblocks, const unsigned char *in, unsigned char *out)
 {
@@ -225,7 +234,7 @@ static inline void aes_ni_cbc_encrypt(const AES_KEY *ks, unsigned char iv[16],
 	vst1q_u8(iv, v);
 }
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline void aes_ni_cbc_decrypt(const AES_KEY *ks, unsigned char iv[16],
 	size_t nblocks, const unsigned char *in, unsigned char *out)
 {
@@ -240,7 +249,7 @@ static inline void aes_ni_cbc_decrypt(const AES_KEY *ks, unsigned char iv[16],
 	vst1q_u8(iv, v);
 }
 
-__attribute__((target("crypto")))
+ARM_CRYPTO
 static inline void ghash_hw_mul(unsigned char x[16], const unsigned char h[16])
 {
 	// Bit-reflect bytes into little-endian polynomial form, multiply with PMULL, reduce.
@@ -267,14 +276,11 @@ static inline void ghash_hw_mul(unsigned char x[16], const unsigned char h[16])
 	uint64_t z2 = vgetq_lane_u64(hi, 0) ^ vgetq_lane_u64(mid, 1);
 	uint64_t z3 = vgetq_lane_u64(hi, 1);
 
-	// Reduce z3:z2:z1:z0 mod (x^128 + x^7 + x^2 + x + 1).
-	uint64_t t;
-	t = z3;
-	z2 ^= t ^ (t >> 1) ^ (t >> 2) ^ (t >> 7);
-	z1 ^= (t << 63) ^ (t << 62) ^ (t << 57);
-	t = z2;
-	z1 ^= t ^ (t >> 1) ^ (t >> 2) ^ (t >> 7);
-	z0 ^= (t << 63) ^ (t << 62) ^ (t << 57);
+	// Bit i is x^i here, so x^128 folds down to x^7 + x^2 + x + 1 with shifts to the left.
+	z2 ^= (z3 >> 63) ^ (z3 >> 62) ^ (z3 >> 57);
+	z1 ^= z3 ^ (z3 << 1) ^ (z3 << 2) ^ (z3 << 7);
+	z1 ^= (z2 >> 63) ^ (z2 >> 62) ^ (z2 >> 57);
+	z0 ^= z2 ^ (z2 << 1) ^ (z2 << 2) ^ (z2 << 7);
 
 	uint64x2_t res = vcombine_u64(vdup_n_u64(z0), vdup_n_u64(z1));
 	vst1q_u8(x, vrbitq_u8(vreinterpretq_u8_u64(res)));

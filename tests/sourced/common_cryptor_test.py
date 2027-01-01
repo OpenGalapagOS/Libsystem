@@ -20,6 +20,7 @@ COMMON = WORK / "src/CommonCrypto"
 OPENSSL = WORK / "src/openssl"
 PROCESSORS = {
     "x86_64": (["cc"], []),
+    "x86_64 without the AES instructions": (["cc", "-DAES_SOFTWARE"], []),
     "arm64": (["aarch64-linux-gnu-gcc", "-static"], ["qemu-aarch64"]),
 }
 
@@ -46,12 +47,10 @@ void dispatch_once_f(dispatch_once_t *, void *, dispatch_function_t);
     "corecrypto/ccn.h": "#pragma once\n#include <corecrypto/cc.h>\n#include <stdint.h>\ntypedef uint64_t cc_unit;\n",
 }
 
-TESTS = {
-    **{name: f"CommonCrypto{name}" for name in """SymECB SymCBC SymCFB SymOFB SymCTR SymXTS SymGCM SymCCM
-    SymRC2 SymRegression SymOffset SymZeroLength OutputLength NoPad CTSPadding Reset Blowfish""".split()},
-    "CMac": "CommonCMac",
-    "SymmetricWrap": "CommonCryptoSymmetricWrap",
-}
+# The file of each test, and the function in it where that has another name.
+TESTS = {f"CommonCrypto{name}": f"CommonCrypto{name}" for name in """SymECB SymCBC SymCFB SymOFB SymCTR SymXTS
+    SymGCM SymCCM SymRC2 SymRegression SymOffset SymZeroLength OutputLength NoPad CTSPadding Reset Blowfish""".split()}
+TESTS |= {"CommonCMac": "CommonCMac", "CommonCryptoSymmetricWrap": "CommonSymmetricWrap"}
 
 PROGRAM = """#include "testmore.h"
 #include <stdio.h>
@@ -70,8 +69,10 @@ unsigned cc_rand(unsigned max) { return max ? (unsigned)rand() %% max : 0; }
 cc_unit cc_rand_unit(void) { return (cc_unit)rand(); }
 int timingsafe_bcmp(const void *a, const void *b, size_t count) { return memcmp(a, b, count); }
 int fpurge(FILE *file) { return 0; }
-size_t strlcpy(char *d, const char *s, size_t n) { size_t l = strlen(s); if (n) { size_t c = l < n - 1 ? l : n - 1; memcpy(d, s, c); d[c] = 0; } return l; }
-size_t strlcat(char *d, const char *s, size_t n) { size_t dl = strnlen(d, n); if (dl == n) return n + strlen(s); return dl + strlcpy(d + dl, s, n - dl); }
+size_t strlcpy(char *to, const char *from, size_t size)
+{ snprintf(to, size, "%%s", from); return strlen(from); }
+size_t strlcat(char *to, const char *from, size_t size)
+{ size_t there = strlen(to); return there + strlcpy(to + there, from, size - there); }
 
 // An app that checks the tag itself has to find the one that was computed, not the one it passed.
 static int old_gcm(void)
@@ -117,10 +118,12 @@ class CommonCryptor(unittest.TestCase):
         jobs = [(path, common) for path in (
             folder / "program.c",
             *(COMMON / f"lib/{file}.c" for file in (
-                "CommonCryptor", "CommonCryptorGCM", "CommonCryptorDES", "CommonCMAC", "CommonSymmetricKeywrap", "corecryptoSymmetricBridge")),
-            *(regression / f"CommonCrypto/{test}.c" for test in (*TESTS.values(), "CCCryptorTestFuncs")),
+                "CommonCryptor", "CommonCryptorGCM", "CommonCryptorDES", "CommonCMAC", "CommonSymmetricKeywrap",
+                "corecryptoSymmetricBridge")),
+            *(regression / f"CommonCrypto/{test}.c" for test in (*TESTS, "CCCryptorTestFuncs")),
             regression / "util/testbyteBuffer.c", regression / "test/testmore.c")]
-        jobs += [(HERE / f"lib/{file}.c", lower) for file in ("ciphers", "padding", "aes_modes", "cmac", "wrap", "clear")]
+        jobs += [(HERE / f"lib/{file}.c", lower)
+                 for file in ("ciphers", "padding", "aes_modes", "cmac", "wrap", "clear")]
         jobs += [(OPENSSL / f"crypto/{file}.c", ["-w", *lower[2:], f"-I{(OPENSSL / 'crypto' / file).parent}"])
                  for file in """aes/aes_core des/set_key des/ecb3_enc des/des_enc des/cbc_cksm
                  cast/c_skey cast/c_ecb cast/c_enc rc2/rc2_skey rc2/rc2_ecb rc2/rc2_cbc bf/bf_skey bf/bf_ecb
@@ -129,7 +132,7 @@ class CommonCryptor(unittest.TestCase):
         def compile_one(job):
             source, flags = job
             made_object = made / f"{source.stem}.o"
-            subprocess.run([compiler[0], "-std=gnu17", "-O1", "-c", *flags, source, "-o", made_object], check=True)
+            subprocess.run([*compiler, "-std=gnu17", "-O1", "-c", *flags, source, "-o", made_object], check=True)
             return made_object
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
             objects = list(pool.map(compile_one, jobs))
@@ -152,8 +155,8 @@ class CommonCryptor(unittest.TestCase):
                 for place in ("CommonCrypto", "CommonNumerics"):
                     (folder / "headers" / place / path.name).symlink_to(path)
             (folder / "program.c").write_text(PROGRAM % {
-                "declarations": "".join(f"int {test}(int, char *const *);\n" for test in ("CommonSymmetricWrap" if k == "SymmetricWrap" else v for k, v in TESTS.items())),
-                "entries": "".join(f'{{"{name}", {fn}}}, ' for name, fn in ((k, "CommonSymmetricWrap" if k == "SymmetricWrap" else v) for k, v in TESTS.items()))})
+                "declarations": "".join(f"int {test}(int, char *const *);\n" for test in TESTS.values()),
+                "entries": "".join(f'{{"{name}", {test}}}, ' for name, test in TESTS.items())})
             for processor, (compiler, runner) in PROCESSORS.items():
                 if not all(shutil.which(tool[0]) for tool in (compiler, runner) if tool):
                     continue

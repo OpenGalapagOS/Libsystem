@@ -4,6 +4,7 @@
  * Block cipher mode descriptors and types called by CommonCrypto-600035's
  * lib/corecryptoSymmetricBridge.{h,c}, lib/CommonCryptor.c, and lib/CommonCryptorGCM.c.
  */
+#include <corecrypto/cc.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,11 +18,6 @@
 #endif
 
 typedef struct { uint64_t word; } ccecb_ctx;
-#include <corecrypto/cc.h>
-#define ccecb_ctx_decl(size, name) ccecb_ctx name[cc_ctx_n(ccecb_ctx, (size))]
-#define ccecb_ctx_clear(size, name) cc_clear((size), (name))
-
-
 typedef struct { uint64_t word; } cccbc_ctx;
 typedef struct { uint64_t word; } cccbc_iv;
 typedef struct { uint64_t word; } cccfb_ctx;
@@ -51,6 +47,8 @@ struct _ccmode_ccm_nonce {
 	int state;
 };
 
+#define ccecb_ctx_decl(size, name) ccecb_ctx name[cc_ctx_n(ccecb_ctx, (size))]
+#define ccecb_ctx_clear(size, name) cc_clear((size), (name))
 #define ccxts_context_size(mode) ((mode)->tweak_size)
 #define ccxts_tweak_decl(size, name) ccxts_tweak name[cc_ctx_n(ccxts_tweak, (size))]
 
