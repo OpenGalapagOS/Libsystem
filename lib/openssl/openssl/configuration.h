@@ -7,8 +7,21 @@
  */
 #define OPENSSL_CONFIGURED_API 30500
 /* The functions on a state of the caller's, which OpenSSL advises programs against. */
+#ifndef OPENSSL_SUPPRESS_DEPRECATED
 #define OPENSSL_SUPPRESS_DEPRECATED
+#endif
+#ifndef OPENSSL_NO_ASM
 #define OPENSSL_NO_ASM
+#endif
 #ifndef RC4_INT
 #define RC4_INT unsigned int
+#endif
+#if defined(__LP64__) || defined(_LP64)
+#ifndef SIXTY_FOUR_BIT_LONG
+#define SIXTY_FOUR_BIT_LONG
+#endif
+#else
+#ifndef THIRTY_TWO_BIT
+#define THIRTY_TWO_BIT
+#endif
 #endif
