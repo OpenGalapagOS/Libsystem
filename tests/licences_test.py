@@ -68,6 +68,60 @@ class Licences(unittest.TestCase):
         self.file("nothing/x.c", "int x; /* a comment */\n")
         self.assertEqual(licences.write(self.src, {}, self.into), ["nothing"])
 
+    def test_o_nfr1_a_notice_in_many_files_names_three_and_counts_the_rest(self):
+        for name in ("a.c", "b.c", "c.c", "d.c", "e.c"):
+            self.file(f"Libc/{name}", BSD)
+        self.assertEqual(licences.write(self.src, {}, self.into), [])
+        text = (self.into / "Libc.txt").read_text(encoding="utf-8")
+        self.assertIn("In a.c, b.c, c.c and 2 more:", text)
+        self.assertEqual(text.count("The Regents of the University"), 1)
+
+    def test_o_nfr1_what_is_in_git_or_behind_a_link_is_not_read(self):
+        self.file("Libc/a.c", BSD)
+        other = "/* Copyright (c) Someone Else\n * Permission is granted.\n */\n"
+        self.file("Libc/.git/b.c", other)
+        outside = self.src.parent / "outside.c"
+        outside.write_text(other, encoding="utf-8")
+        (self.src / "Libc/link.c").symlink_to(outside)
+        self.assertEqual(licences.write(self.src, {}, self.into), [])
+        text = (self.into / "Libc.txt").read_text(encoding="utf-8")
+        self.assertIn("In a.c:", text)
+        self.assertNotIn("Someone Else", text)
+
+    def test_o_nfr1_a_file_with_crlf_line_ends_gives_the_same_notice(self):
+        path = self.src / "libutil/x.c"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"// Copyright (c) Ann\r\n// Permission is granted.\r\nint x;\r\n")
+        self.assertEqual(licences.write(self.src, {}, self.into), [])
+        text = (self.into / "libutil.txt").read_text(encoding="utf-8")
+        self.assertIn("Copyright (c) Ann\nPermission is granted.", text)
+        self.assertNotIn("\r", text)
+
+    def test_o_nfr1_what_is_not_a_notice_in_code_is_left_out(self):
+        self.file("thing/notes.txt", "/* Copyright (c) Txt\n * Permission is granted.\n */\n")
+        self.file("thing/a.c", "/* Copyright (c) Reserved. All rights reserved. */\nint a;\n")
+        self.file("thing/Makefile", "/* Copyright (c) Make\n * Permission is granted.\n */\n")
+        self.assertEqual(licences.write(self.src, {}, self.into), [])
+        text = (self.into / "thing.txt").read_text(encoding="utf-8")
+        self.assertIn("In Makefile:", text)
+        self.assertIn("Copyright (c) Make", text)
+        self.assertNotIn("Txt", text)
+        self.assertNotIn("Reserved", text)
+
+    def test_o_nfr1_a_reference_to_apple_s_text_without_the_text_names_no_licence(self):
+        self.file("CarbonHeaders/x.h", "/* @APPLE_LICENSE_HEADER_START@ see the License */\n")
+        self.assertEqual(licences.write(self.src, {}, self.into), ["CarbonHeaders"])
+        self.assertFalse((self.into / "CarbonHeaders.txt").exists())
+
+    def test_o_nfr1_the_texts_a_repository_keeps_by_name_are_all_written(self):
+        self.file("thing/COPYING", "The copying text.")
+        self.file("thing/NOTICE", "The notice text.")
+        self.file("thing/x.c", BSD)
+        self.assertEqual(licences.write(self.src, {}, self.into), [])
+        text = (self.into / "thing.txt").read_text(encoding="utf-8")
+        self.assertIn("The copying text.", text)
+        self.assertIn("The notice text.", text)
+
 
 if __name__ == "__main__":
     unittest.main()
