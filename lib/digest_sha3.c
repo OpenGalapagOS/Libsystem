@@ -65,7 +65,7 @@ static int ccsha3_final(const struct ccdigest_info *info, unsigned char *digest,
 		static const struct ccdigest_info it = { \
 			output, sizeof(ccsha3_initial), (1600 - 16 * output) / 8, sizeof(oid), oid, \
 			ccsha3_initial, NULL, sizeof(KECCAK1600_CTX), ccsha3_pack, ccsha3_unpack, \
-			ccsha3_init, ccsha3_update, ccsha3_final }; \
+			ccsha3_init, ccsha3_update, ccsha3_final, 0 }; \
 		return &it; \
 	}
 

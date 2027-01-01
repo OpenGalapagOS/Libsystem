@@ -34,8 +34,9 @@ struct ccdigest_info {
 	/* Takes whole blocks into a hash state of state_size bytes. */
 	void (*compress)(ccdigest_state_t state, unsigned long blocks, const void *data);
 	/*
-	 * What is behind the pieces, which callers do not see: OpenSSL's own context, made from the
-	 * pieces, run, and taken back into them. Its size, and how it is made and run.
+	 * What is behind the pieces, which callers do not see. A digest with a compress runs on the
+	 * pieces themselves, and the rest of this is nothing. One without is OpenSSL's own context,
+	 * made from the pieces, run, and taken back into them: its size, and how it is made and run.
 	 */
 	size_t context_size;
 	void (*pack)(const struct ccdigest_info *info, void *context, const void *state);
@@ -43,6 +44,8 @@ struct ccdigest_info {
 	int (*init)(const struct ccdigest_info *info, void *context);
 	int (*update)(void *context, const void *data, size_t size);
 	int (*final)(const struct ccdigest_info *info, unsigned char *digest, void *context);
+	/* Whether the length and the digest are written little-endian first, as the MD family does. */
+	int little_endian;
 };
 
 struct ccdigest_ctx {
