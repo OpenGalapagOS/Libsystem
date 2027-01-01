@@ -1,0 +1,781 @@
+// SPDX-License-Identifier: Apache-2.0
+// What the bench has in the place of the parts of macOS's kernel that programs wait on: ports and the messages
+// in them, timers, semaphores, the waits at an address (ulocks) and threads. A thread is one of Linux's. There is
+// one lock, and whoever waits looks again each time something changes.
+#include <pthread.h>
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t changed;
+static void asks(ucontext_t *context);
+
+static long now_of(clockid_t clock)
+{
+	struct timespec now;
+	clock_gettime(clock, &now);
+	return now.tv_sec * 1000000000l + now.tv_nsec;
+}
+
+// The time as a program gets it from mach_absolute_time. On x86_64 that reads the processor's counter itself, and
+// the page that the kernel shares with each program says how to make nanoseconds of it.
+#if defined(__x86_64__)
+static struct {
+	unsigned long counter;
+	unsigned scale, shift;
+	unsigned long nanoseconds;
+	unsigned generation;
+} *const shared_time = (void *)(0x7FFFFFE00000 + 0x50);
+static long ticks(void)
+{
+	return (long)(shared_time->nanoseconds +
+	    (unsigned long)((unsigned __int128)(__builtin_ia32_rdtsc() - shared_time->counter) * shared_time->scale >> 32));
+}
+static void start_time(void)
+{
+	long since = now_of(CLOCK_MONOTONIC), now;
+	unsigned long counter = __builtin_ia32_rdtsc();
+	while ((now = now_of(CLOCK_MONOTONIC)) - since < 2000000) {
+	}
+	shared_time->scale = (unsigned)(((unsigned __int128)(now - since) << 32) / (__builtin_ia32_rdtsc() - counter));
+	shared_time->counter = counter;
+	shared_time->nanoseconds = (unsigned long)since;
+}
+#else
+static long ticks(void) { return now_of(CLOCK_MONOTONIC); }
+static void start_time(void) {}
+#endif
+
+// Waits until something changes. Whether it was before `until`, which is 0 for ever.
+static int waited(long until)
+{
+	if (until == 0) {
+		pthread_cond_wait(&changed, &lock);
+		return 1;
+	}
+	long rest = until - ticks(), then = now_of(CLOCK_MONOTONIC) + (rest > 0 ? rest + 1000 : 0);
+	struct timespec at = {then / 1000000000, then % 1000000000};
+	return pthread_cond_timedwait(&changed, &lock, &at) != ETIMEDOUT;
+}
+
+// Ports. A name is the number of the thing, so that none is that of the ports in host.c.
+
+enum { NOTHING, PORT, SET, TIMER, SEMAPHORE };
+enum { NO_RIGHT = 15, NO_NAME = 15, TIMED_OUT = 49 };
+struct letter {
+	struct letter *next;
+	unsigned size, words[];
+};
+static struct thing {
+	int kind, limit;
+	unsigned in;  // the set it is in
+	struct letter *first;
+	long count, deadline;  // of a semaphore, and of a timer
+} things[4096];
+enum { FIRST = 64, LAST = 4096 };
+
+static struct thing *thing(unsigned name)
+{
+	unsigned at = name >> 8;
+	return at >= FIRST && at < LAST && (name & 0xFF) == 3 && things[at].kind ? &things[at] : NULL;
+}
+
+static unsigned made(int kind)
+{
+	static int next = FIRST;
+	if (next == LAST) {
+		next = FIRST;
+	}
+	while (things[next].kind) {
+		next++;
+	}
+	things[next] = (struct thing){.kind = kind, .limit = 5};
+	return (unsigned)next++ << 8 | 3;
+}
+
+static void unmade(struct thing *it)
+{
+	while (it->first) {
+		struct letter *one = it->first;
+		it->first = one->next;
+		free(one);
+	}
+	it->kind = NOTHING;
+	pthread_cond_broadcast(&changed);
+}
+
+// The port, of those that `name` stands for, that has something for its receiver, or 0. The time at which a
+// timer of them will have it is in `next`.
+static unsigned ready(unsigned name, long *next)
+{
+	long now = ticks();
+	*next = 0;
+	for (unsigned at = FIRST; at < LAST; at++) {
+		struct thing *it = &things[at];
+		unsigned its = at << 8 | 3;
+		if (!it->kind || (its != name && it->in != name)) {
+			continue;
+		}
+		if (it->first || (it->deadline && it->deadline <= now)) {
+			return its;
+		}
+		if (it->deadline && (!*next || it->deadline < *next)) {
+			*next = it->deadline;
+		}
+	}
+	return 0;
+}
+
+static long received(unsigned *to, unsigned room, unsigned name, unsigned options, unsigned timeout)
+{
+	static const unsigned char trailers[] = {8, 12, 20, 52, 60, 60, 60, 68};
+	long until = options & 0x100 ? ticks() + timeout * 1000000l + 1 : 0, next;
+	unsigned from, trailer = trailers[options >> 24 & 7];
+
+	while (!(from = ready(name, &next))) {
+		if (!thing(name)) {
+			return 0x10004002; // MACH_RCV_INVALID_NAME
+		}
+		if (until && ticks() >= until) {
+			return 0x10004003; // MACH_RCV_TIMED_OUT
+		}
+		waited(until && (!next || until < next) ? until : next);
+	}
+	struct thing *it = thing(from);
+	struct letter *one = it->first;
+	unsigned size = one ? one->size : 48;
+	if (room < size + trailer) {
+		to[1] = size;
+		return 0x10004004; // MACH_RCV_TOO_LARGE
+	}
+	memset(to, 0, size + trailer);
+	if (one) {
+		memcpy(to, one->words, size);
+		it->first = one->next;
+		free(one);
+		pthread_cond_broadcast(&changed);
+	} else {
+		it->deadline = 0;
+		to[1] = size;
+	}
+	to[3] = from;
+	to[size / 4 + 1] = trailer;
+	return 0;
+}
+
+static long sent(unsigned *m, unsigned size, unsigned bits, unsigned to, unsigned reply, unsigned number,
+    unsigned options, unsigned timeout)
+{
+	long until = options & 0x10 ? ticks() + timeout * 1000000l + 1 : 0;
+	for (;;) {
+		struct thing *it = thing(to);
+		if (!it || it->kind != PORT) {
+			return 0x10000003; // MACH_SEND_INVALID_DEST
+		}
+		struct letter **last = &it->first;
+		int count = 0;
+		for (; *last; last = &(*last)->next) {
+			count++;
+		}
+		if (count < it->limit) {
+			struct letter *one = *last = malloc(sizeof(*one) + size);
+			one->next = NULL;
+			one->size = size;
+			memcpy(one->words, m, size);
+			// The one who answers finds the port for it where the sender had the receiver's.
+			unsigned all[] = {(bits & 0x80000000) | (reply ? 18 : 0) | 17 << 8, size, reply, to, 0, number};
+			memcpy(one->words, all, sizeof(all));
+			pthread_cond_broadcast(&changed);
+			return 0;
+		}
+		if (until && ticks() >= until) {
+			return 0x10000004; // MACH_SEND_TIMED_OUT
+		}
+		waited(until);
+	}
+}
+
+// mach_msg2. Whether the message was for a port that is here, or only asked for.
+static int mailed(unsigned long *a, long *got)
+{
+	unsigned options = (unsigned)a[1], *m = (unsigned *)a[0];
+	*got = 0;
+	if (options & 1) {
+		if (!thing((unsigned)a[3])) {
+			return 0;
+		}
+		*got = sent(m, (unsigned)(a[2] >> 32), (unsigned)a[2], (unsigned)a[3], (unsigned)(a[3] >> 32),
+		    (unsigned)(a[4] >> 32), options, (unsigned)a[7]);
+	}
+	if (!*got && options & 2) {
+		*got = received(m, (unsigned)a[6], (unsigned)(a[5] >> 32), options, (unsigned)a[7]);
+	}
+	return 1;
+}
+
+// Waits at an address.
+
+static struct waiter {
+	struct waiter *next;
+	unsigned long at;
+	int woken;
+} *waiters;
+
+// Gives the error, or below 0 how many others still wait there, for which a lock keeps a mark.
+static int wait_at(int operation, unsigned long at, unsigned long value, long until)
+{
+	int kind = operation & 0xFF, error = 0;
+	unsigned long is = kind == 5 || kind == 6 ? *(volatile unsigned long *)at : *(volatile unsigned *)at;
+	if (is != value) {
+		return 0;
+	}
+	struct waiter mine = {waiters, at}, **one;
+	waiters = &mine;
+	while (!mine.woken) {
+		if (!waited(until) && !mine.woken) {
+			error = 60; // ETIMEDOUT
+			break;
+		}
+	}
+	for (one = &waiters; *one != &mine; one = &(*one)->next) {
+	}
+	*one = mine.next;
+	int others = 0;
+	for (struct waiter *other = waiters; other; other = other->next) {
+		others += other->at == at && !other->woken;
+	}
+	return error ? error : -others;
+}
+
+static int wake_at(int operation, unsigned long at)
+{
+	int some = 0;
+	// The last of them has waited longest.
+	struct waiter *oldest = NULL;
+	for (struct waiter *one = waiters; one; one = one->next) {
+		if (one->at == at && !one->woken) {
+			some = 1;
+			oldest = one;
+			one->woken = (operation & 0x100) != 0;
+		}
+	}
+	if (!some) {
+		return 2; // ENOENT
+	}
+	oldest->woken = 1;
+	pthread_cond_broadcast(&changed);
+	return 0;
+}
+
+// The locks that wait in the kernel: each one that is let go lets in one that waits, now or later.
+static long *let_in(unsigned long at)
+{
+	static struct lock {
+		struct lock *next;
+		unsigned long at;
+		long count;
+	} *locks;
+	struct lock *one = locks;
+	while (one && one->at != at) {
+		one = one->next;
+	}
+	if (!one) {
+		one = malloc(sizeof(*one));
+		*one = (struct lock){locks, at, 0};
+		locks = one;
+	}
+	return &one->count;
+}
+
+// Threads.
+
+// What the kernel was told when libpthread started, as far as it is used here.
+static struct {
+	unsigned long start, start_of_worker, size, thread_data, own_port;
+} told_of_threads;
+static __thread unsigned own_port = 0x103;
+
+// The variables that each thread has of its own, by the number that stands for the library in the thread.
+static struct {
+	unsigned long at, size;
+} variables_of[32];
+static __thread unsigned long thread_at;
+static long own_variables(const unsigned long *variable)
+{
+	unsigned long key = variable[1], size = variables_of[key & 31].size;
+	char *room = calloc(1, size + 64);
+	room += 64 - ((unsigned long)room & 63);
+	memcpy(room, (void *)variables_of[key & 31].at, size);
+	((void **)thread_at)[key] = room;
+	return (long)room;
+}
+
+static __thread unsigned long works_for;
+struct beginning {
+	unsigned long function, stack, thread, arguments[6], works_for;
+	unsigned port;
+};
+
+static void *begun(void *given)
+{
+	struct beginning its = *(struct beginning *)given;
+	free(given);
+	own_port = its.port;
+	works_for = its.works_for;
+	prepare();
+	set_thread(thread_at = its.thread);
+#if defined(__x86_64__)
+	register unsigned long r8 __asm__("r8") = its.arguments[4], r9 __asm__("r9") = its.arguments[5],
+	    r10 __asm__("r10") = its.stack, r11 __asm__("r11") = its.function;
+	__asm__ volatile("mov %0, %%rsp\n\txor %%ebp, %%ebp\n\tjmp *%1" : : "r"(r10), "r"(r11),
+	    "D"(its.arguments[0]), "S"(its.arguments[1]), "d"(its.arguments[2]), "c"(its.arguments[3]), "r"(r8), "r"(r9));
+#else
+	register unsigned long x0 __asm__("x0") = its.arguments[0], x1 __asm__("x1") = its.arguments[1],
+	    x2 __asm__("x2") = its.arguments[2], x3 __asm__("x3") = its.arguments[3], x4 __asm__("x4") = its.arguments[4],
+	    x5 __asm__("x5") = its.arguments[5], x9 __asm__("x9") = its.stack, x10 __asm__("x10") = its.function,
+	    x11 __asm__("x11") = its.thread;
+	__asm__ volatile("mov sp, x9\n\tmov x29, #0\n\tmov x30, #0\n\tmsr tpidr_el0, x11\n\tbr x10" : : "r"(x0), "r"(x1),
+	    "r"(x2), "r"(x3), "r"(x4), "r"(x5), "r"(x9), "r"(x10), "r"(x11));
+#endif
+	__builtin_unreachable();
+}
+
+static int begin(unsigned long function, unsigned long thread, unsigned long stack, const unsigned long *more,
+    unsigned long for_queue)
+{
+	struct beginning *its = calloc(1, sizeof(*its));
+	pthread_attr_t detached;
+	pthread_t theirs_is;
+
+	its->port = made(PORT);
+	its->function = function;
+	its->works_for = for_queue;
+	its->stack = stack;
+	its->thread = thread + told_of_threads.thread_data;
+	*(unsigned long *)(its->thread + told_of_threads.own_port) = its->port;
+	its->arguments[0] = thread;
+	its->arguments[1] = its->port;
+	memcpy(its->arguments + 2, more, 4 * sizeof(long));
+	pthread_attr_init(&detached);
+	pthread_attr_setdetachstate(&detached, PTHREAD_CREATE_DETACHED);
+	return pthread_create(&theirs_is, &detached, begun, its);
+}
+
+static long memory(unsigned long at, unsigned long size, unsigned long mask, int fixed);
+
+// Events of a kqueue, as far as libdispatch has them without files: timers, and what the program tells itself.
+// There is the queue of the process, 0, and one for each serial queue (a workloop). One thread at a time has the
+// events of a workloop, or those of the manager. It asks for that thread as if for an event, and a thread that
+// waits for its turn in dispatch_sync(3) waits for one too.
+struct event {
+	unsigned long ident;
+	short filter;
+	unsigned short flags;
+	unsigned class;
+	unsigned long data_of_its_own;
+	unsigned which, more;
+	long data;
+	unsigned long rest[4];
+};
+enum { ADD = 1, DELETE = 2, ENABLE = 4, DISABLE = 8, ONCE = 0x10, CLEAR = 0x20, UNTIL_ENABLED = 0x80 };
+enum { A_TIMER = -7, TOLD = -10, PRESSURE = -14, LOOP = -17, TRIGGER = 0x1000000, MANAGER = 0x2000000 };
+enum { REQUEST = 1, WAIT = 4, WAKE = 8, MAY_BE_LATE = 0x100, WRONG = 0x4000 };
+static struct watched {
+	struct event event;
+	unsigned long queue;
+	int is, off, happened;
+	long deadline;
+} watching[256];
+// The queues that a thread works for now: of a workloop its number, and of the manager 1.
+static unsigned long worked_for[256];
+static unsigned long *work_for(unsigned long queue)
+{
+	unsigned long *one = worked_for;
+	while (one < worked_for + 255 && *one != queue) {
+		one++;
+	}
+	return one;
+}
+
+// A thread that libpthread did not ask for by itself, for libdispatch. It gets the work, or an event.
+static int begin_worker(unsigned class_of, const struct event *event, unsigned long queue)
+{
+	// The class of it is a bit of 8 to 13, and 31 says that there may be more threads than processors.
+	unsigned flags = 0x00040000 | 0x00200000 | 0x00004000 | __builtin_ffs(class_of >> 8 & 0x3F) | (class_of >> 31) << 16;
+	unsigned long size = 0x80000, stack = (unsigned long)memory(0, size + told_of_threads.size, 0, 0);
+	unsigned long top = stack + size - 0x80, more[] = {stack, 0, flags, 0};
+
+	if (event) {
+		// Room for as many as it gives back.
+		top -= 16 * sizeof(*event);
+		memcpy((void *)top, event, sizeof(*event));
+		more[1] = top;
+		more[2] |= 0x80000 | (queue > 1 ? 0x400000 : class_of & MANAGER ? 0x100000 : 0);
+		more[3] = 1;
+		((unsigned long *)top)[-1] = queue;
+		top -= 0x80;
+	}
+	return begin(told_of_threads.start_of_worker, stack + size, top, more, queue) ? 35 : 0; // EAGAIN
+}
+
+// Gives each event that is due to a thread. When the next timer is due, or 0.
+static long tell_events(void)
+{
+	long now = ticks(), next = 0;
+	for (struct watched *one = watching; one < watching + 256; one++) {
+		if (!one->is || one->off) {
+			continue;
+		}
+		if (one->deadline && one->deadline <= now) {
+			one->happened = 1;
+			one->deadline = 0;
+		}
+		if (one->deadline && (!next || one->deadline < next)) {
+			next = one->deadline;
+		}
+		unsigned long queue = one->queue ? one->queue : (one->event.class & MANAGER) != 0;
+		if (!one->happened || one->event.which & (WAIT | WAKE) * (one->event.filter == LOOP) ||
+		    (queue && *work_for(queue) == queue)) {
+			continue;
+		}
+		struct event event = one->event;
+		event.data = event.filter == A_TIMER;
+		event.which &= 0xFFFFFF;
+		// A thread is asked for until the request is taken back.
+		one->happened = event.filter == LOOP;
+		one->is = !(event.flags & ONCE);
+		one->off = (event.flags & UNTIL_ENABLED) != 0;
+		if (queue) {
+			*work_for(0) = queue;
+		}
+		begin_worker(event.class, &event, queue);
+	}
+	return next;
+}
+
+static void *clockwork(void *nothing)
+{
+	pthread_mutex_lock(&lock);
+	for (;;) {
+		waited(tell_events());
+	}
+	return nothing;
+}
+
+// What a thread has to say to a workloop. Gives the error.
+static int say_to_loop(struct event *event, struct watched *its)
+{
+	unsigned long *state = (unsigned long *)event->rest[1];
+	if (state && (*state ^ event->rest[3]) & event->rest[2]) {
+		event->rest[3] = *state;
+		return 70; // ESTALE
+	}
+	if (!its) {
+		return event->flags & DELETE && !(event->flags & ADD) ? 2 : 0; // ENOENT
+	}
+	its->event = *event;
+	its->off = 0;
+	its->happened |= !(event->which & WAIT);
+	if (event->flags & DELETE) {
+		its->is = 0;
+	}
+	if (event->which & WAIT) {
+		while (its->is && !its->happened) {
+			waited(0);
+		}
+	}
+	return 0;
+}
+
+// Takes what is to be watched, and writes over it what went wrong. How many did, or -1 for what is not known here.
+static int watch(struct event *all, int count, unsigned long queue)
+{
+	static pthread_t clock;
+	int wrong = 0;
+	if (!clock) {
+		pthread_create(&clock, NULL, clockwork, NULL);
+	}
+	for (struct event *event = all; event < all + count; event++) {
+		struct watched *its = NULL, *place = NULL;
+		// There is always memory.
+		if (event->filter != A_TIMER && event->filter != TOLD && event->filter != PRESSURE && event->filter != LOOP) {
+			return -1;
+		}
+		for (struct watched *one = watching; one < watching + 256; one++) {
+			if (one->is && one->event.ident == event->ident && one->event.filter == event->filter &&
+			    one->queue == queue) {
+				its = one;
+			} else if (!one->is) {
+				place = one;
+			}
+		}
+		if (!its && event->flags & ADD && !(event->flags & DELETE)) {
+			its = place;
+			*its = (struct watched){.event = *event, .is = 1, .queue = queue};
+		}
+		if (event->filter == LOOP) {
+			pthread_cond_broadcast(&changed);
+			int error = say_to_loop(event, its);
+			if (error == 70 && its == place) {
+				its->is = 0;
+			}
+			if (error > 0 && !(error == 70 && event->which & MAY_BE_LATE)) {
+				struct event told = *event;
+				told.flags |= WRONG;
+				told.data = error;
+				all[wrong++] = told;
+			}
+			continue;
+		}
+		if (!its) {
+			continue;
+		}
+		if (event->flags & ADD && event->filter == A_TIMER) {
+			static const long units[] = {1000000, 1000000000, 1000, 0, 1};
+			long time = event->which & 0x100 ? event->data : event->data * units[event->which & 7];
+			its->event = *event;
+			its->happened = 0;
+			if ((event->which & 0x108) == 8) { // from 1970 on
+				struct timespec now;
+				clock_gettime(CLOCK_REALTIME, &now);
+				time -= now.tv_sec * 1000000000l + now.tv_nsec - ticks();
+			} else if (!(event->which & 8)) {
+				time += ticks();
+			}
+			its->deadline = time > 0 ? time : 1;
+		}
+		its->off = event->flags & DISABLE ? 1 : event->flags & (ENABLE | ADD) ? 0 : its->off;
+		its->happened |= event->filter == TOLD && event->which & TRIGGER;
+		its->is = !(event->flags & DELETE);
+	}
+	pthread_cond_broadcast(&changed);
+	return wrong;
+}
+
+static void finish(unsigned long memory_at, unsigned long size)
+{
+	asks(NULL);
+	unmade(thing(own_port));
+	pthread_mutex_unlock(&lock);
+	// On the stack of the signal, which is not the one that goes.
+	munmap((void *)memory_at, size);
+	syscall(SYS_exit, 0);
+}
+
+// An ask for any of it. Whether it was one.
+static int waits(int kind, int number, unsigned long *a, long *got, int *error)
+{
+	struct thing *it;
+	struct timespec time;
+	int answered = 1, quiet, one;
+
+	pthread_mutex_lock(&lock);
+	*got = 0;
+	switch (kind << 16 | number) {
+	case MACH << 16 | 16: // mach_port_allocate(task, right, name): 1 receives and 3 is a set
+		*(unsigned *)a[2] = made(a[1] == 3 ? SET : PORT);
+		break;
+	case MACH << 16 | 18: // mach_port_deallocate: a port stays until its receiver goes
+		break;
+	case MACH << 16 | 19: // mach_port_mod_refs(task, name, right, change)
+		if (!(it = thing((unsigned)a[1]))) {
+			*got = NO_NAME;
+		} else if ((int)a[3] < 0 && (a[2] == 1 || a[2] == 3)) {
+			unmade(it);
+		}
+		break;
+	case MACH << 16 | 21: // mach_port_insert_right
+		*got = thing((unsigned)a[1]) ? 0 : NO_NAME;
+		break;
+	case MACH << 16 | 22: // mach_port_insert_member(task, name, set), and extract_member
+	case MACH << 16 | 23:
+		if (!(it = thing((unsigned)a[1]))) {
+			*got = NO_NAME;
+		} else {
+			it->in = number == 22 ? (unsigned)a[2] : 0;
+			pthread_cond_broadcast(&changed);
+		}
+		break;
+	case MACH << 16 | 24: // mach_port_construct(task, options, context, name)
+		*(unsigned *)a[3] = made(PORT);
+		if (*(unsigned *)a[1] & 2) { // MPO_QLIMIT
+			thing(*(unsigned *)a[3])->limit = ((int *)a[1])[1];
+		}
+		break;
+	case MACH << 16 | 25: // mach_port_destruct(task, name, ...)
+	case MACH << 16 | 92: // mk_timer_destroy(name)
+		if (!(it = thing((unsigned)a[number == 25]))) {
+			*got = NO_NAME;
+		} else {
+			unmade(it);
+		}
+		break;
+	case MACH << 16 | 91: // mk_timer_create
+		*got = made(TIMER);
+		break;
+	case MACH << 16 | 93: // mk_timer_arm(name, when), and _leeway(name, flags, when, leeway)
+	case MACH << 16 | 95:
+	case MACH << 16 | 94: // mk_timer_cancel(name, when it was)
+		if (!(it = thing((unsigned)a[0]))) {
+			*got = NO_NAME;
+			break;
+		}
+		if (number == 94 && a[1]) {
+			*(long *)a[1] = it->deadline;
+		}
+		it->deadline = number == 94 ? 0 : number == 93 ? (long)a[1] : (long)a[2];
+		if (number != 94 && it->deadline < 1) {
+			it->deadline = 1;
+		}
+		pthread_cond_broadcast(&changed);
+		break;
+	case MACH << 16 | 47: // mach_msg2
+		answered = mailed(a, got);
+		break;
+	case MACH << 16 | 33: // semaphore_signal, and _all
+	case MACH << 16 | 34:
+		if (!(it = thing((unsigned)a[0]))) {
+			*got = NO_NAME;
+			break;
+		}
+		it->count += number == 34 ? 0 : 1;
+		pthread_cond_broadcast(&changed);
+		break;
+	case MACH << 16 | 36: // semaphore_wait(name), and _timedwait(name, seconds, nanoseconds)
+	case MACH << 16 | 38: {
+		long until = number == 38 ? ticks() + (long)(unsigned)a[1] * 1000000000 + (long)a[2] + 1 : 0;
+		while ((it = thing((unsigned)a[0])) && it->count <= 0) {
+			if (!waited(until) && it->count <= 0) {
+				*got = TIMED_OUT;
+				break;
+			}
+		}
+		if (!it) {
+			*got = NO_NAME;
+		} else if (!*got) {
+			it->count--;
+		}
+		break;
+	}
+	case MACH << 16 | 90: // mach_wait_until
+		pthread_mutex_unlock(&lock);
+		for (long rest; (rest = (long)a[0] - ticks()) > 0;) {
+			nanosleep(&(struct timespec){rest / 1000000000, rest % 1000000000}, NULL);
+		}
+		return 1;
+	case MACH << 16 | 59: // swtch_pri, swtch and thread_switch
+	case MACH << 16 | 60:
+	case MACH << 16 | 61:
+		pthread_mutex_unlock(&lock);
+		sched_yield();
+		return 1;
+	case MACH << 16 | 27: // thread_self
+		*got = own_port;
+		break;
+	case UNIX << 16 | 372: // thread_selfid
+		*got = own_port >> 8;
+		break;
+	case UNIX << 16 | 334: // __semwait_signal(condition, mutex, has a time, which is from now, seconds, nanoseconds)
+		// Nothing tells the condition of sleep(3).
+		if (a[1]) {
+			answered = 0;
+			break;
+		}
+		time = (struct timespec){(long)a[4], (int)a[5]};
+		pthread_mutex_unlock(&lock);
+		nanosleep(&time, NULL);
+		*error = 1;
+		*got = 60;
+		return 1;
+	case UNIX << 16 | 515: // ulock_wait(operation, address, value, microseconds), and with nanoseconds
+	case UNIX << 16 | 544:
+	case UNIX << 16 | 516: // ulock_wake(operation, address, value)
+		one = (int)a[0];
+		quiet = (one & 0x1000000) != 0;
+		*got = number == 516 ? wake_at(one, a[1])
+		    : wait_at(one, a[1], (one & 0xFF) == 5 || (one & 0xFF) == 6 ? a[2] : (unsigned)a[2],
+		        number == 515 ? ((unsigned)a[3] ? ticks() + (long)(unsigned)a[3] * 1000 : 0)
+		                      : (a[3] ? ticks() + (long)a[3] : 0));
+		*error = *got > 0 && !quiet;
+		*got = quiet || *got < 0 ? -*got : *got;
+		break;
+	case UNIX << 16 | 301: { // psynch_mutexwait(lock, ...), and _mutexdrop
+		long *free_ones = let_in(a[0]);
+		while (*free_ones == 0) {
+			waited(0);
+		}
+		--*free_ones;
+		break;
+	}
+	case UNIX << 16 | 302:
+		++*let_in(a[0]);
+		pthread_cond_broadcast(&changed);
+		break;
+	case UNIX << 16 | 1000: // no ask of macOS's, but that of dyld.c for the variables of a thread
+		*got = own_variables((unsigned long *)a[0]);
+		break;
+	case UNIX << 16 | 366: { // bsdthread_register(start, start of a worker, size, data, its size, ...)
+		told_of_threads.start = a[0];
+		told_of_threads.start_of_worker = a[1];
+		told_of_threads.size = (unsigned)a[2];
+		struct __attribute__((packed)) {
+			unsigned long version, queue, class;
+			unsigned data, back, own;
+			unsigned long hint;
+			unsigned policy;
+		} *data = (void *)a[3];
+		told_of_threads.thread_data = data->data;
+		told_of_threads.own_port = data->own;
+		// Locks wait at their address, and not in the sequences that the kernel has for them by default.
+		data->policy = 0x100;
+		// Every class of service, bsdthread_ctl, and events that start threads.
+		*got = 0x400000DE;
+		break;
+	}
+	case UNIX << 16 | 360: { // bsdthread_create(function, argument, stack, thread, flags)
+		unsigned long more[] = {a[0], a[1], a[2], a[4] | 0x10000000};
+		*error = begin(told_of_threads.start, a[3], a[2] - 0x80, more, 0);
+		*got = *error ? 35 : (long)a[3];
+		*error = *error != 0;
+		break;
+	}
+	case UNIX << 16 | 361: // bsdthread_terminate(memory, size, port, semaphore)
+		finish(a[0], a[1]);
+		break;
+	case UNIX << 16 | 478: // bsdthread_ctl: a class of service changes nothing here
+		break;
+	case UNIX << 16 | 368: // workq_kernreturn(what, item, number, priority)
+		if (a[0] == 0x20) {
+			for (int one = 0; one < (int)a[2] && !*got; one++) {
+				*got = begin_worker((unsigned)a[3], NULL, 0);
+			}
+			*error = *got != 0;
+		} else if (a[0] == 4) { // its work is done, and the next has a thread of its own
+			finish(0, 0);
+		} else if (a[0] == 0x40 || a[0] == 0x100) { // the same, with more to watch
+			// A request that it takes back too late stands, and the next thread gets it.
+			if (watch((struct event *)a[1], (int)a[2], works_for > 1 ? works_for : 0) < 0) {
+				answered = 0;
+				break;
+			}
+			if (works_for) {
+				*work_for(works_for) = 0;
+			}
+			pthread_cond_broadcast(&changed);
+			finish(0, 0);
+		} else if (a[0] != 0x400 && a[0] != 0x80 && a[0] != 0x200) {
+			answered = 0;
+		}
+		break;
+	case UNIX << 16 | 374: // kevent_qos(queue, what to watch, how many, ...), and kevent_id for a workloop
+	case UNIX << 16 | 375:
+		*got = watch((struct event *)a[1], (int)a[2], number == 375 ? a[0] : 0);
+		answered = *got >= 0;
+		break;
+	case UNIX << 16 | 367: // workq_open
+	case UNIX << 16 | 331: // disable_threadsignal: no signal comes from outside
+		break;
+	default:
+		answered = 0;
+	}
+	pthread_mutex_unlock(&lock);
+	return answered;
+}
