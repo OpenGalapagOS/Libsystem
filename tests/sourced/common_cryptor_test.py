@@ -88,12 +88,59 @@ static int old_gcm(void)
 	return memcmp(got, tag, 16) == 0 ? 3 : 0;
 }
 
+// Every length up to 200 bytes of AES, cut in two at many places. Each way of doing AES has to say the same.
+static unsigned long long seen = 14695981039346656037ull;
+static void see(const unsigned char *bytes, size_t count)
+{ for (size_t i = 0; i < count; i++) seen = (seen ^ bytes[i]) * 1099511628211ull; }
+static int lengths(void)
+{
+	static const CCMode modes[] = {kCCModeECB, kCCModeCBC, kCCModeCTR, kCCModeGCM, kCCModeXTS};
+	unsigned char key[32], iv[16], in[208], out[208], back[208], tag[16];
+	for (int i = 0; i < 208; i++) in[i] = (unsigned char)(i * 7 + 1);
+	for (int i = 0; i < 32; i++) key[i] = (unsigned char)(i * 11 + 3);
+	memset(iv, 0xff, sizeof(iv)); // the counters carry at once
+	for (size_t keys = 16; keys <= 32; keys += 8)
+	for (int m = 0; m < 5; m++)
+	for (size_t size = 0; size <= 200; size++) {
+		CCMode mode = modes[m];
+		int whole = mode == kCCModeECB || mode == kCCModeCBC;
+		if ((whole && size %% 16) || (mode == kCCModeXTS && size < 16)) continue;
+		for (size_t cut = 0; cut <= size; cut += whole ? 16 : 13) {
+			for (CCOperation op = kCCEncrypt; op <= kCCDecrypt; op++) {
+				CCCryptorRef it;
+				size_t moved, size_of_tag = 16;
+				const unsigned char *from = op == kCCEncrypt ? in : out;
+				unsigned char *to = op == kCCEncrypt ? out : back;
+				if (CCCryptorCreateWithMode(op, mode, kCCAlgorithmAES, ccNoPadding, iv, key, keys, key, keys, 0,
+				                            kCCModeOptionCTR_BE, &it)) return 1;
+				if (mode == kCCModeXTS) {
+					if (op == kCCEncrypt ? CCCryptorEncryptDataBlock(it, iv, from, size, to)
+					                     : CCCryptorDecryptDataBlock(it, iv, from, size, to)) return 2;
+				} else if (mode == kCCModeGCM) {
+					if (CCCryptorGCMAddIV(it, iv, 16) || CCCryptorGCMAddAAD(it, in, cut)
+					    || CCCryptorGCMEncrypt(it, from, cut, to)
+					    || CCCryptorGCMEncrypt(it, from + cut, size - cut, to + cut)
+					    || CCCryptorGCMFinal(it, tag, &size_of_tag)) return 3;
+					see(tag, 16);
+				} else if (CCCryptorUpdate(it, from, cut, to, cut, &moved)
+				           || CCCryptorUpdate(it, from + cut, size - cut, to + cut, size - cut, &moved)) return 4;
+				CCCryptorRelease(it);
+			}
+			see(out, size);
+			if (memcmp(back, in, size)) return 5;
+		}
+	}
+	printf("lengths %%016llx\\n", seen);
+	return 0;
+}
+
 %(declarations)s
 struct one_test_s testlist[] = { %(entries)s {0} };
 int main(int argc, char **argv)
 {
 	int bad = old_gcm();
 	if (bad) printf("old_gcm %%d\\n", bad);
+	if (!bad && (bad = lengths())) printf("lengths stopped at %%d\\n", bad);
 	for (struct one_test_s *test = testlist; test->name; test++) {
 		run_one_test(test, argc, argv);
 		printf("== %%s %%d %%d\\n", test->name, test->actual_tests, test->failed_tests);
@@ -142,7 +189,7 @@ class CommonCryptor(unittest.TestCase):
     def test_o_fr7_commoncrypto_s_own_tests(self):
         if not (COMMON / "CCRegression").is_dir():
             self.skipTest("CommonCrypto's source is not here")
-        ran = False
+        ran = set()
         with tempfile.TemporaryDirectory() as folder:
             folder = pathlib.Path(folder)
             for name, text in HEADERS.items():
@@ -160,20 +207,19 @@ class CommonCryptor(unittest.TestCase):
             for processor, (compiler, runner) in PROCESSORS.items():
                 if not all(shutil.which(tool[0]) for tool in (compiler, runner) if tool):
                     continue
-                ran = True
                 with self.subTest(processor):
                     program = self.build(folder, processor, compiler)
                     done = subprocess.run([*runner, program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                     said = done.stdout.decode(errors="replace")
                     self.assertEqual(done.returncode, 0, said[-2000:])
+                    ran.update(re.findall(r"^lengths (\w+)$", said, re.M))
                     results = {name: (int(count), int(failed))
                                for name, count, failed in re.findall(r"^== (\w+) (\d+) (\d+)$", said, re.M)}
                     self.assertEqual(results.keys(), TESTS.keys())
                     for name, (count, failed) in results.items():
                         self.assertGreater(count, 0, name)
                         self.assertEqual(failed, 0, name)
-        if not ran:
-            self.skipTest("no compiler")
+            self.assertEqual(len(ran), 1, "AES says something else each way")
 
 
 if __name__ == "__main__":

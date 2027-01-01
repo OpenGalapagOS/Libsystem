@@ -133,6 +133,12 @@ static void *xts_crypt_blocks(const ccxts_ctx *ctx, ccxts_tweak *tweak, size_t n
 	unsigned char *dst = (unsigned char *)out;
 	unsigned char tmp[16];
 
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) {
+		aes_ni_xts_blocks(&xc->ks1, xc->decrypt, t, nblocks, src, dst);
+		return tweak;
+	}
+#endif
 	for (size_t i = 0; i < nblocks; i++) {
 		xor16(tmp, src + i * 16, t);
 		if (xc->decrypt)
@@ -238,6 +244,7 @@ void ccpad_xts_decrypt(const struct ccmode_xts *xts, const ccxts_ctx *ctx, ccxts
 struct gcm_ctx {
 	AES_KEY ks;
 	unsigned char h[16];
+	unsigned char h_pow[4][16];
 	unsigned char j0[16];
 	unsigned char ctr[16];
 	unsigned char ghash[16];
@@ -297,6 +304,14 @@ static void ghash_update(struct gcm_ctx *gc, const unsigned char *data, size_t l
 			gc->partial_len = 0;
 		}
 	}
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (len >= 16 && aes_hw_available()) {
+		size_t nblocks = len / 16;
+		ghash_hw_update_blocks(gc->ghash, gc->h_pow, nblocks, data);
+		data += nblocks * 16;
+		len -= nblocks * 16;
+	}
+#endif
 	while (len >= 16) {
 		ghash_update_block(gc, data);
 		data += 16;
@@ -354,6 +369,11 @@ static int gcm_init_common(int decrypt, ccgcm_ctx *ctx, size_t key_len, const vo
 		return CCERR_PARAMETER;
 	unsigned char zero[16] = {0};
 	aes_block_enc(zero, gc->h, &gc->ks);
+	memcpy(gc->h_pow[0], gc->h, 16);
+	for (int p = 1; p < 4; p++) {
+		memcpy(gc->h_pow[p], gc->h_pow[p - 1], 16);
+		ghash_mul(gc->h_pow[p], gc->h);
+	}
 	gc->state = GCM_STATE_NEED_IV;
 	return CCERR_OK;
 }
@@ -429,7 +449,38 @@ static int gcm_crypt_fn(ccgcm_ctx *ctx, size_t nbytes, const void *in, void *out
 
 	const unsigned char *src = (const unsigned char *)in;
 	unsigned char *dst = (unsigned char *)out;
-	for (size_t i = 0; i < nbytes; i++) {
+	size_t i = 0;
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) {
+		while (i < nbytes && (gc->ks_pos != 0 || gc->partial_len != 0)) {
+			if (gc->ks_pos == 0) {
+				aes_block_enc(gc->ctr, gc->ks_buf, &gc->ks);
+				gcm_inc32(gc->ctr);
+			}
+			unsigned char c_in = src[i];
+			unsigned char c_out = (unsigned char)(c_in ^ gc->ks_buf[gc->ks_pos]);
+			unsigned char auth_byte = gc->decrypt ? c_in : c_out;
+			ghash_update(gc, &auth_byte, 1);
+			dst[i] = c_out;
+			gc->ks_pos = (gc->ks_pos + 1) & 15;
+			i++;
+		}
+		size_t rem = nbytes - i;
+		if (rem >= 16) {
+			size_t nblocks = rem / 16;
+			if (gc->decrypt) {
+				// Hash ciphertext before decrypting so in-place buffers work.
+				ghash_hw_update_blocks(gc->ghash, gc->h_pow, nblocks, src + i);
+				aes_ni_ctr_blocks(&gc->ks, gc->ctr, nblocks, src + i, dst + i, 1);
+			} else {
+				aes_ni_ctr_blocks(&gc->ks, gc->ctr, nblocks, src + i, dst + i, 1);
+				ghash_hw_update_blocks(gc->ghash, gc->h_pow, nblocks, dst + i);
+			}
+			i += nblocks * 16;
+		}
+	}
+#endif
+	for (; i < nbytes; i++) {
 		if (gc->ks_pos == 0) {
 			aes_block_enc(gc->ctr, gc->ks_buf, &gc->ks);
 			gcm_inc32(gc->ctr);
