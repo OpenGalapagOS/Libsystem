@@ -7,7 +7,7 @@ new file mode 100644
 index 0000000..99f4f8e
 --- /dev/null
 +++ b/src/BlocksRuntime/Block_signing.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,80 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Written for GalapagOS after Clang's documents on block and pointer authentication ("Pointer Authentication",
 +// PointerAuthentication.md) and the schemas its front end chooses for arm64e (CompilerInvocation.cpp).
@@ -33,6 +33,7 @@ index 0000000..99f4f8e
 +#if BLOCKS_SIGN_POINTERS
 +
 +#include <ptrauth.h>
++#include <stdbool.h>
 +
 +enum {
 +    BLOCK_ISA_DISCRIMINATOR = 0x6AE1,
@@ -66,10 +67,14 @@ index 0000000..99f4f8e
 +}
 +
 +static inline void _Block_move_descriptor(void **to, void *const *from) {
++    // A signature has only a few bits, and for one place in a hundred they are all 0. There a pointer with and one
++    // without a signature are the same, and it gets one for its new place: who expects one would stop without it,
++    // and who reads it here finds the descriptor either way.
 +    void *descriptor = _Block_descriptor_at(from);
-+    *to = descriptor == *from ? descriptor
-+        : ptrauth_sign_unauthenticated(descriptor, ptrauth_key_asda,
-+                                       ptrauth_blend_discriminator(to, BLOCK_DESCRIPTOR_DISCRIMINATOR));
++    bool is_signed = *from == ptrauth_sign_unauthenticated(descriptor, ptrauth_key_asda,
++        ptrauth_blend_discriminator(from, BLOCK_DESCRIPTOR_DISCRIMINATOR));
++    *to = is_signed ? ptrauth_sign_unauthenticated(descriptor, ptrauth_key_asda,
++        ptrauth_blend_discriminator(to, BLOCK_DESCRIPTOR_DISCRIMINATOR)) : descriptor;
 +}
 +
 +#else

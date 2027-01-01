@@ -56,33 +56,38 @@ static void end_shared(struct shared *it)
 	SAME(it->value, 77);
 }
 
-static void copied(bool signs_descriptor)
+static struct {
+	struct Block_descriptor_1 first;
+	struct Block_descriptor_2 second;
+} descriptor = {{0, sizeof(struct taker)}};
+#define SIGNED_DESCRIPTOR(place) SIGNED_DATA(&descriptor, place, 0xC0BB)
+
+// A block at a place is copied. Its descriptor is signed if the compiler was asked for that.
+static void copied(struct taker *from, bool signs_descriptor)
 {
-	static struct {
-		struct Block_descriptor_1 first;
-		struct Block_descriptor_2 second;
-	} descriptor = {{0, sizeof(struct taker)}};
 	struct shared shared = {{NULL, &shared.head, BLOCK_BYREF_HAS_COPY_DISPOSE, sizeof(shared)}, {}, 77};
-	struct taker block = {{NULL, BLOCK_HAS_COPY_DISPOSE, 0, NULL, &descriptor.first}, &shared.head, 42};
+	*from = (struct taker){{NULL, BLOCK_HAS_COPY_DISPOSE, 0, NULL, &descriptor.first}, &shared.head, 42};
 
 	descriptor.second.copy = SIGNED_FUNCTION(copy_taker, &descriptor.second.copy);
 	descriptor.second.dispose = SIGNED_FUNCTION(dispose_taker, &descriptor.second.dispose);
 	shared.helpers.byref_keep = SIGNED_FUNCTION(move_shared, &shared.helpers.byref_keep);
 	shared.helpers.byref_destroy = SIGNED_FUNCTION(end_shared, &shared.helpers.byref_destroy);
-	block.block.isa = SIGNED_DATA(_NSConcreteStackBlock, &block.block.isa, 0x6AE1);
-	block.block.invoke = SIGNED_FUNCTION(answer, &block.block.invoke);
+	from->block.isa = SIGNED_DATA(_NSConcreteStackBlock, &from->block.isa, 0x6AE1);
+	from->block.invoke = SIGNED_FUNCTION(answer, &from->block.invoke);
 	if (signs_descriptor) {
-		block.block.descriptor = SIGNED_DATA(&descriptor, &block.block.descriptor, 0xC0BB);
+		from->block.descriptor = SIGNED_DESCRIPTOR(&from->block.descriptor);
 	}
 	copies = disposals = moves = ends = 0;
 
-	struct taker *copy = _Block_copy(&block);
-	CHECK(copy != &block && copies == 1 && moves == 1);
+	struct taker *copy = _Block_copy(from);
+	CHECK(copy != from && copies == 1 && moves == 1);
 	// Each is signed for the place it is at now.
 	CHECK(copy->block.isa == SIGNED_DATA(_NSConcreteMallocBlock, &copy->block.isa, 0x6AE1));
 	CHECK((void *)copy->block.invoke == SIGNED_FUNCTION(answer, &copy->block.invoke));
-	CHECK(copy->block.descriptor == (signs_descriptor ? SIGNED_DATA(&descriptor, &copy->block.descriptor, 0xC0BB)
-	                                                  : (void *)&descriptor));
+	// Where the signature is 0, nobody can say whether there is one, and the copy has one.
+	bool is_signed = from->block.descriptor == SIGNED_DESCRIPTOR(&from->block.descriptor);
+	CHECK(is_signed || !signs_descriptor);
+	CHECK(copy->block.descriptor == (is_signed ? SIGNED_DESCRIPTOR(&copy->block.descriptor) : (void *)&descriptor));
 	struct shared *moved = (struct shared *)copy->shared;
 	CHECK(moved != &shared && shared.head.forwarding == &moved->head && moved->value == 77);
 	CHECK((void *)moved->helpers.byref_keep == SIGNED_FUNCTION(move_shared, &moved->helpers.byref_keep));
@@ -106,9 +111,18 @@ int bench_main(void)
 		differ += SIGNED_FUNCTION(answer, &places[one]) != (void *)answer;
 	}
 	CHECK(differ > 0);
-	for (int count = 0; count < 64; count++) {
-		copied(count & 1);
+	// Among so many places there are some where the signature of the descriptor is 0.
+	static struct taker blocks[4096];
+	int empty = 0;
+	for (int one = 0; one < 4096; one++) {
+		bool is_empty = SIGNED_DESCRIPTOR(&blocks[one].block.descriptor) == (void *)&descriptor;
+		empty += is_empty;
+		if (is_empty || one < 64) {
+			copied(&blocks[one], true);
+			copied(&blocks[one], false);
+		}
 	}
+	CHECK(empty > 0 && empty < 4096);
 	return 0;
 }
 #endif
