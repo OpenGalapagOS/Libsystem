@@ -42,7 +42,7 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 A
 | 자리 | 하는 일 |
 |---|---|
 | `build.py` | 받고, 짓고, 검사합니다 |
-| `revision` | 판을 가져오는 GalapagOS의 commit과, `libxpc` 를 가져오는 launchd의 commit입니다 |
+| `revision` | 판을 가져오는 GalapagOS의 commit과, `libxpc`, `launchd`, `launchctl` 을 가져오는 launchd의 commit입니다 |
 | `patches/` | Apple의 소스에 대는 변경입니다. 소스마다 폴더 하나입니다 |
 | `include/`, `lib/` | Apple이 공개하지 않은 것을 새로 쓴 헤더와 작은 라이브러리입니다 |
 | `tools/` | 짓는 도구입니다. 파일마다 하는 일은 영어 README의 표에 있습니다 |
@@ -59,7 +59,7 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 A
   없습니다.
 - **난수:** `arc4random(3)` 이 매번 커널에 묻습니다. macOS는 프로세스 안에 생성기를 둡니다.
 - **서비스:** `syslog(3)` 와 `os_log(3)` 는 아무 데도 쓰지 않고, `notify(3)` 는 서버가 없다고
-  답합니다. `libxpc` 로 서로 연결할 수 있지만, launchd가 없어서 찾을 수 있는 서비스는 아직 없습니다. 진짜는 GalapagOS의 launchd와 함께 옵니다.
+  답합니다. `launchd` 도 바탕과 함께 지어지지만 아직 켜 보지 못했습니다.
 - **호스트 이름**은 `/etc/hosts` 에서만 찾습니다.
 - **dyld의 환경 변수**(`DYLD_INSERT_LIBRARIES` 등)를 어디까지 받아들일지는 macOS에서 공개되지 않은 커널
   확장이 정합니다. 여기서는 커널의 코드 서명 상태로 정합니다. macOS와 늘 같다는 것은 추정입니다.
