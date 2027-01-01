@@ -127,6 +127,7 @@ static void late(int signal)
 			tell(asking[one], "a thread waits", none);
 		}
 	}
+	tell_of_events();
 	_exit(99);
 }
 static void asks(ucontext_t *context)
@@ -188,6 +189,11 @@ static int message(int number, unsigned *m)
 		m[9] = 8;
 		memcpy(m + 10, priorities, sizeof(priorities));
 		m[1] = 40 + sizeof(priorities);
+	} else if (number == 1000) { // clock_get_time: seconds and nanoseconds
+		m[8] = 0;
+		m[9] = (unsigned)(ticks() / 1000000000);
+		m[10] = (unsigned)(ticks() % 1000000000);
+		m[1] = 44;
 	} else if (number == 4811) { // mach_vm_map of no object
 		struct __attribute__((packed)) {
 			unsigned long at, size, mask;
@@ -203,7 +209,7 @@ static int message(int number, unsigned *m)
 		memcpy(m + 9, &at, 8);
 		m[1] = 44;
 	} else if (number == 8000 || number == 8001) { // task_restartable_ranges_register, and _synchronize
-		// Nothing interrupts the one thread.
+		// Nothing interrupts a thread.
 		m[8] = 0;
 		m[1] = 36;
 	} else if (number == 4822) { // mach_vm_deferred_reclamation_buffer_allocate(length, longest)
@@ -297,7 +303,8 @@ static int theirs_of(int error)
 static int files(int number, unsigned long *a, long *got)
 {
 	static const int flags[][2] = {{0x4, O_NONBLOCK}, {0x8, O_APPEND}, {0x100, O_NOFOLLOW}, {0x200, O_CREAT},
-	    {0x400, O_TRUNC}, {0x800, O_EXCL}, {0x200000, O_PATH | O_NOFOLLOW}, {0x100000, O_DIRECTORY}, {0x1000000, O_CLOEXEC}};
+	    {0x400, O_TRUNC}, {0x800, O_EXCL}, {0x200000, O_PATH | O_NOFOLLOW},
+	    {0x100000, O_DIRECTORY}, {0x1000000, O_CLOEXEC}};
 	char room[PATH_MAX], other[PATH_MAX], names[1024];
 	struct stat its;
 	int how = (int)a[1] & 3;
@@ -398,7 +405,8 @@ static int files(int number, unsigned long *a, long *got)
 			*got = -1;
 			return 1;
 		}
-		if (a[1] == 48 || a[1] == 51 || a[1] == 76) { // F_NOCACHE, F_FULLFSYNC and F_SINGLE_WRITER, which change nothing that shows
+		// F_NOCACHE, F_FULLFSYNC and F_SINGLE_WRITER, which change nothing that shows
+		if (a[1] == 48 || a[1] == 51 || a[1] == 76) {
 			*got = 0;
 			return 1;
 		}
@@ -790,8 +798,9 @@ int main(int count, char **given)
 		sigaction(signals[one], &action, NULL);
 	}
 	// dyld makes the thread before libpthread is there: its numbers begin 224 bytes into it, with where
-	// it is.
+	// it is, and before them is its number. Locks compare that.
 	first[28] = (unsigned long)first;
+	first[27] = 1;
 	set_thread(thread_at = (unsigned long)(first + 28));
 	while (fscanf(plan, "%15s %lx", what, &at) == 2) {
 		if (!strcmp(what, "map")) {
