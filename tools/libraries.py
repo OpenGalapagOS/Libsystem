@@ -24,7 +24,7 @@ OWN = ["-iwithsysroot", "/usr/local/include"]
 PRIVATE = [*OWN, "-iwithsysroot", "/System/Library/Frameworks/System.framework/PrivateHeaders"]
 # The programs that are built with the base, and where each is in the system.
 PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl", "notifyd": "/usr/sbin/notifyd",
-            "cfprefsd": "/usr/sbin/cfprefsd"}
+            "cfprefsd": "/usr/sbin/cfprefsd", "pboard": "/usr/libexec/pboard"}
 # A library that is linked before those it calls: a name nobody has is left open.
 ANY_NAME = "-Wl,-undefined,dynamic_lookup"
 COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
@@ -949,7 +949,7 @@ class Libraries:
                     [tree, "-Wl,-undefined,error", system])
         self.notifyd([tree, system])
         # The first process, its command and its services, of launchd's repository.
-        for name in ("launchd", "launchctl", "cfprefsd"):
+        for name in ("launchd", "launchctl", "cfprefsd", "pboard"):
             sources = sorted((self.src / "launchd" / name).glob("*.c"))
             objects = self.b.compile(name, [Unit(source, []) for source in sources], [
                 "-Os", "-std=gnu17", "-fblocks", *PRIVATE])
