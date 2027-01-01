@@ -75,7 +75,7 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
 | `libsystem_notify`, `notifyd` | Libnotify |
-| `libxpc`, `launchd`, `launchctl`, `cfprefsd`, `logd`, `pboard` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
+| `libxpc`, `launchd`, `launchctl`, `cfprefsd`, `distnoted`, `logd`, `pboard` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
 | `libsystem_coreservices` | `lib/`: the places of `sysdir(3)` |
 | `libsystem_trace`, `libsystem_asl` | `lib/`: the log, which `logd` writes. An old message of asl(3) cannot be asked for, and signposts are not kept |
 | `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
@@ -94,7 +94,7 @@ reason.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** the base is built with `launchd` and with `notifyd`, which carries the notifications of
-  `notify(3)`, `cfprefsd`, which keeps the settings of programs, `logd`, which writes what `os_log(3)` and
+  `notify(3)`, `distnoted`, which carries those with something in them, `cfprefsd`, which keeps the settings of programs, `logd`, which writes what `os_log(3)` and
   `syslog(3)` say, and `pboard`, which keeps what was copied. They have run in the bench, and not in a
   system yet. There are no rules of a sandbox, no entitlements, and no services that begin because of a
   notification (`LaunchEvents`).
