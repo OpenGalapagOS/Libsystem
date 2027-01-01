@@ -411,6 +411,102 @@ static long *let_in(unsigned long at)
 	return &one->count;
 }
 
+// Locks that many may have to read. libpthread counts in the lock itself: how many asked for it (L), gave it back (U)
+// and got it (S), each in all but the last byte of a number, which has bits. The kernel has those who wait, and when all
+// who had the lock gave it back, it says who is next: all who read and came before the next one that writes, or that
+// one. What it answers them goes into the lock: how many got it, and the bits.
+enum { ONE_MORE = 0x100, ALL_OF_THEM = ~0xFF, KERNEL_BIT = 1, WRITES_BIT = 2, WRITER_WAITS_BIT = 4, LATE_BIT = 0x40,
+	RESET_BIT = 2 };
+struct lock_to_read {
+	struct lock_to_read *next;
+	unsigned long at;
+	struct waits {
+		struct waits *next;
+		unsigned order;
+		int writes;
+		unsigned answer;
+	} *all;
+	// It was given back before all who asked for it were here.
+	int is_free;
+	unsigned asked, back, got;
+	// Who reads and asks at this S asked when all who read had it already.
+	int reads;
+	unsigned reads_since;
+};
+
+static struct lock_to_read *lock_to_read(unsigned long at)
+{
+	static struct lock_to_read *locks;
+	struct lock_to_read *one = locks;
+	while (one && one->at != at) {
+		one = one->next;
+	}
+	if (!one) {
+		one = calloc(1, sizeof(*one));
+		*one = (struct lock_to_read){.next = locks, .at = at};
+		locks = one;
+	}
+	return one;
+}
+
+static void give_to_next(struct lock_to_read *lock)
+{
+	unsigned here = 0, first = ~0u, first_writer = ~0u, readers = 0, writers = 0;
+	for (struct waits *one = lock->all; one; one = one->next) {
+		here += one->order <= lock->asked;
+		first = one->order < first ? one->order : first;
+		first_writer = one->writes && one->order < first_writer ? one->order : first_writer;
+	}
+	if (!lock->is_free || here < (lock->asked - lock->back) / ONE_MORE) {
+		return;
+	}
+	lock->is_free = 0;
+	lock->reads = first_writer == ~0u;
+	lock->reads_since = lock->got;
+	for (struct waits *one = lock->all; one; one = one->next) {
+		readers += one->order < first_writer;
+		writers += one->writes;
+	}
+	unsigned answer = first == first_writer
+	    ? ONE_MORE | KERNEL_BIT | WRITES_BIT | (writers > 1 ? WRITER_WAITS_BIT : 0)
+	    : readers * ONE_MORE | (writers ? KERNEL_BIT | WRITER_WAITS_BIT : 0);
+	for (struct waits **at = &lock->all, *one; (one = *at);) {
+		if (one->order < first_writer || one->order == first) {
+			one->answer = answer;
+			*at = one->next;
+		} else {
+			at = &one->next;
+		}
+	}
+	pthread_cond_broadcast(&changed);
+}
+
+static unsigned wait_to_read(unsigned long at, unsigned asked, unsigned got, int writes)
+{
+	struct lock_to_read *lock = lock_to_read(at);
+	if (!writes && lock->reads && !(asked & WRITER_WAITS_BIT) && got & RESET_BIT &&
+	    (got & ALL_OF_THEM) == lock->reads_since) {
+		return ONE_MORE | LATE_BIT;
+	}
+	struct waits own = {lock->all, asked & ALL_OF_THEM, writes, 0};
+	lock->all = &own;
+	give_to_next(lock);
+	while (!own.answer) {
+		waited(0);
+	}
+	return own.answer;
+}
+
+static void give_back(unsigned long at, unsigned asked, unsigned back, unsigned got)
+{
+	struct lock_to_read *lock = lock_to_read(at);
+	lock->is_free = 1;
+	lock->asked = asked & ALL_OF_THEM;
+	lock->back = back & ALL_OF_THEM;
+	lock->got = got & ALL_OF_THEM;
+	give_to_next(lock);
+}
+
 // Threads.
 
 // What the kernel was told when libpthread started, as far as it is used here.
@@ -971,6 +1067,13 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 	case UNIX << 16 | 302:
 		++*let_in(a[0]);
 		pthread_cond_broadcast(&changed);
+		break;
+	case UNIX << 16 | 306: // psynch_rw_rdlock(lock, L, U, S, flags), _wrlock and _unlock
+	case UNIX << 16 | 307:
+		*got = wait_to_read(a[0], (unsigned)a[1], (unsigned)a[3], number == 307);
+		break;
+	case UNIX << 16 | 308:
+		give_back(a[0], (unsigned)a[1], (unsigned)a[2], (unsigned)a[3]);
 		break;
 	case UNIX << 16 | 1000: // no ask of macOS's, but that of dyld.c for the variables of a thread
 		*got = own_variables((unsigned long *)a[0]);

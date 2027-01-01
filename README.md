@@ -75,9 +75,10 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
 | `libsystem_notify`, `notifyd` | Libnotify |
-| `libxpc`, `launchd`, `launchctl`, `cfprefsd`, `pboard` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
+| `libxpc`, `launchd`, `launchctl`, `cfprefsd`, `logd`, `pboard` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
 | `libsystem_coreservices` | `lib/`: the places of `sysdir(3)` |
-| `libsystem_trace`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
+| `libsystem_trace`, `libsystem_asl` | `lib/`: the log, which `logd` writes. An old message of asl(3) cannot be asked for, and signposts are not kept |
+| `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the
 reason.
@@ -92,10 +93,11 @@ reason.
   instructions. The ciphers and `CommonCrypto` are not there yet.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
-- **Services:** `syslog(3)` writes nowhere and `os_log(3)` writes nothing. `launchd`, `notifyd`, which carries
-  the notifications of `notify(3)`, `cfprefsd`, which keeps the settings of programs, and `pboard`, which keeps what was copied, are built with the base. They have run in the bench, and not in a system yet.
-  There are no rules of a sandbox, no entitlements, and no services that begin because of a notification
-  (`LaunchEvents`).
+- **Services:** the base is built with `launchd` and with `notifyd`, which carries the notifications of
+  `notify(3)`, `cfprefsd`, which keeps the settings of programs, `logd`, which writes what `os_log(3)` and
+  `syslog(3)` say, and `pboard`, which keeps what was copied. They have run in the bench, and not in a
+  system yet. There are no rules of a sandbox, no entitlements, and no services that begin because of a
+  notification (`LaunchEvents`).
 - **Host names** are looked up in `/etc/hosts` alone.
 - **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
   published decides what it may change. `lib/dyld_policy.c` decides it from the kernel's code signing

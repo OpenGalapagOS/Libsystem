@@ -261,7 +261,7 @@ class Bench:
 
 # The tests that have one of the system's services in them: its objects, its first file, and where its headers are.
 NOTIFYD = ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")
-SERVICES = {"notifications.c": NOTIFYD, "settings.c": NOTIFYD, "pasteboard.c": NOTIFYD}
+SERVICES = {"notifications.c": NOTIFYD, "settings.c": NOTIFYD, "pasteboard.c": NOTIFYD, "log.c": NOTIFYD}
 # The tests that take a source of the system, and what they ask of the compiler for each processor.
 WITH_SOURCES = {"signed_blocks.c": {"arm64": ("-mcpu=apple-a12", "-Xclang", "-fptrauth-intrinsics"), "x86_64": ()}}
 
@@ -288,7 +288,8 @@ def compiled(processor, source, folder, *flags):
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
         libraries.append(root / "usr/lib/libc++.1.dylib")
     if source.suffix == ".m":
-        flags = (*flags, "-fobjc-arc", "-fobjc-exceptions")
+        # The services are C, which keeps its blocks itself.
+        flags = (*flags, "-fno-objc-arc" if source.name in SERVICES else "-fobjc-arc", "-fobjc-exceptions")
     subprocess.run([
         llvm, f"--target={processor}-apple-macos26.5", *own.flags, "-isysroot", sdk, "-O1", "-g0", "-w",
         "-fno-builtin", "-fno-stack-protector", "-I", HERE, "-x", "c", HERE / "dyld.c",

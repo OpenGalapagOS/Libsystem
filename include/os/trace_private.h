@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
-/* How much of what this program logs is kept. Nothing keeps any of it (os/log.h). */
+/* Whether what this program logs is kept (os/log.h). */
 #include <stdint.h>
 #include <sys/cdefs.h>
 
