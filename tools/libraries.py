@@ -677,6 +677,17 @@ class Libraries:
             *(Unit(root / f"crypto/sha/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in ("sha1dgst", "sha256", "sha512"))]
 
+    def keyed(self):
+        """What CommonCrypto asks for besides: the older digests, HMAC and the derivation of keys. Programs
+        reach these through libSystem alone, so dyld has no copy."""
+        root = self.src / "openssl"
+        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include")]
+        return [
+            self.own("digest_old.c", "-std=gnu17", *inside), self.own("hmac.c", "-std=gnu17"),
+            self.own("key_derivation.c", "-std=gnu17"),
+            *(Unit(root / f"crypto/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
+              for name in ("md2/md2_dgst", "md4/md4_dgst", "md5/md5_dgst", "ripemd/rmd_dgst"))]
+
     def xpc(self):
         """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""
         root = self.src / "launchd/libxpc"
@@ -755,7 +766,7 @@ class Libraries:
         }.items():
             units = [self.own(source) for source in sources.split()]
             if name == "corecrypto":
-                units += self.digest()
+                units += self.digest() + self.keyed()
             if name == "system_asl":
                 root = self.src / "Libc"
                 units.append(Unit(root / "gen/oldsyslog.c",
