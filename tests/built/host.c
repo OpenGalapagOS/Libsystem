@@ -197,6 +197,14 @@ static int message(int number, unsigned *m)
 		pthread_mutex_unlock(&lock);
 		m[8] = 0;
 		m[1] = 36;
+	} else if (number == 3218 && first == 1) { // mach_port_set_attributes(MACH_PORT_LIMITS_INFO)
+		pthread_mutex_lock(&lock);
+		if (thing(asked)) {
+			thing(asked)->limit = (int)m[11];
+		}
+		m[8] = thing(asked) ? 0 : NO_NAME;
+		pthread_mutex_unlock(&lock);
+		m[1] = 36;
 	} else if (number == 1000) { // clock_get_time: seconds and nanoseconds
 		m[8] = 0;
 		m[9] = (unsigned)(ticks() / 1000000000);
@@ -327,6 +335,7 @@ static int files(int number, unsigned long *a, long *got)
 	switch (number) {
 	case 5: // open, and the same of a function that cannot be cancelled
 	case 398:
+	case 266: // shm_open: memory that programs share is a file beside the folders
 		for (unsigned long one = 0; one < sizeof(flags) / sizeof(flags[0]); one++) {
 			how |= a[1] & flags[one][0] ? flags[one][1] : 0;
 		}
@@ -380,6 +389,13 @@ static int files(int number, unsigned long *a, long *got)
 			strcpy((char *)a[1] + 88, "/");
 			*got = 0;
 		}
+		return 1;
+	case 194: // getrlimit, and setrlimit: there is no limit that matters here
+	case 195:
+		if (number == 194) {
+			((long *)a[1])[0] = ((long *)a[1])[1] = LONG_MAX;
+		}
+		*got = 0;
 		return 1;
 	case 33: // access
 		*got = access(place(a[0], room), (int)a[1]);
@@ -696,7 +712,11 @@ static long answer(ucontext_t *context, enum kind kind, int number, unsigned lon
 			*(long *)a[2] = ticks();
 		}
 		return 0;
-	case UNIX << 16 | 202: // sysctl: nothing is known (ENOENT)
+	case UNIX << 16 | 202: // sysctl: nothing but the size of a page is known (ENOENT)
+		if (a[1] == 2 && ((int *)a[0])[0] == 6 && ((int *)a[0])[1] == 7 && a[2]) {
+			*(int *)a[2] = 0x4000;
+			return 0;
+		}
 		*error = 1;
 		return 2;
 	case UNIX << 16 | 274: // sysctlbyname(name, its length, where to, its size, ...)

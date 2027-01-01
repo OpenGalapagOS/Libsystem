@@ -256,6 +256,10 @@ class Bench:
         return f"{address:#x}"
 
 
+# The tests that have one of the system's services in them: its objects, its first file, and where its headers are.
+SERVICES = {"notifications": ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")}
+
+
 def compiled(processor, source, folder, *flags):
     """A test's library, of its source and dyld.c, against the headers and libraries that were built."""
     own = PROCESSORS[processor]
@@ -265,9 +269,16 @@ def compiled(processor, source, folder, *flags):
                            "-print-prog-name=clang"], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
     target = pathlib.Path(folder) / f"{processor}.dylib"
     libraries = []
+    if source.stem in SERVICES:
+        # The service's first file is in the test, which begins it. The others are as they were built.
+        made, (name, first, *places) = WORK / processor / "obj", SERVICES[source.stem]
+        libraries = [*(item for item in sorted((made / name).glob("*.o")) if first not in item.name),
+                     made / "libcrash_info.a"]
+        flags = (*flags, "-I", WORK, f"--embed-dir={WORK}", *(flag for place in places for flag in ("-I", WORK / place)),
+                 "-I", made / "made/notify")
     if source.suffix == ".cpp":
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
-        libraries = [root / "usr/lib/libc++.1.dylib"]
+        libraries.append(root / "usr/lib/libc++.1.dylib")
     if source.suffix == ".m":
         flags = (*flags, "-fobjc-arc", "-fobjc-exceptions")
     subprocess.run([

@@ -73,9 +73,10 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
 | `libcorecrypto` | `lib/random.c`, and `lib/digest.c` over the digests of OpenSSL |
+| `libsystem_notify`, `notifyd` | Libnotify |
 | `libxpc`, `launchd`, `launchctl` | GalapagOS's own [launchd](https://github.com/OpenGalapagOS/launchd) |
 | `libsystem_coreservices` | `lib/`: the places of `sysdir(3)` |
-| `libsystem_trace`, `libsystem_notify`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
+| `libsystem_trace`, `libsystem_asl`, `libsystem_sandbox`, `libsystem_configuration`, `libsystem_sanitizers` | `lib/`: they start, and answer that the service is not there |
 
 `libSystem` on macOS has further members. `NOT_MADE` in `tools/libraries.py` lists them, each with the
 reason.
@@ -90,9 +91,10 @@ reason.
   instructions. The ciphers and `CommonCrypto` are not there yet.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
-- **Services:** `syslog(3)` writes nowhere, `os_log(3)` writes nothing, and `notify(3)` answers that
-  its server is not there. `launchd` is built with the base, and has not been started yet.
-  The real ones come with GalapagOS's launchd.
+- **Services:** `syslog(3)` writes nowhere and `os_log(3)` writes nothing. `launchd` and `notifyd`, which carries
+  the notifications of `notify(3)`, are built with the base. They have run in the bench, and not in a system yet.
+  There are no rules of a sandbox, no entitlements, and no services that begin because of a notification
+  (`LaunchEvents`).
 - **Host names** are looked up in `/etc/hosts` alone.
 - **dyld's environment** (`DYLD_INSERT_LIBRARIES` and the rest): on macOS a kernel extension that is not
   published decides what it may change. `lib/dyld_policy.c` decides it from the kernel's code signing

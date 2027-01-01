@@ -58,8 +58,9 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 A
   C로 쓴 OpenSSL의 코드이고, 프로세서의 해시 명령은 쓰지 않습니다. 대칭 암호와 `CommonCrypto` 는 아직
   없습니다.
 - **난수:** `arc4random(3)` 이 매번 커널에 묻습니다. macOS는 프로세스 안에 생성기를 둡니다.
-- **서비스:** `syslog(3)` 와 `os_log(3)` 는 아무 데도 쓰지 않고, `notify(3)` 는 서버가 없다고
-  답합니다. `launchd` 도 바탕과 함께 지어지지만 아직 켜 보지 못했습니다.
+- **서비스:** `syslog(3)` 와 `os_log(3)` 는 아무 데도 쓰지 않습니다. `launchd` 와, `notify(3)` 의 알림을 나르는
+  `notifyd` 는 바탕과 함께 지어집니다. 시험대에서는 돌았지만 시스템에서 켜 보지는 못했습니다. 샌드박스의 규칙과 권한
+  표시(entitlement), 알림을 받고 켜지는 서비스(`LaunchEvents`)는 없습니다.
 - **호스트 이름**은 `/etc/hosts` 에서만 찾습니다.
 - **dyld의 환경 변수**(`DYLD_INSERT_LIBRARIES` 등)를 어디까지 받아들일지는 macOS에서 공개되지 않은 커널
   확장이 정합니다. 여기서는 커널의 코드 서명 상태로 정합니다. macOS와 늘 같다는 것은 추정입니다.
