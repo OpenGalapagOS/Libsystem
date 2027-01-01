@@ -1,0 +1,15 @@
+Do without launchd's old interface
+
+Licence: Apple Public Source License 2.0, as the files it changes.
+
+diff --git a/notifyd/notifyd.h b/notifyd/notifyd.h
+--- a/notifyd/notifyd.h
++++ b/notifyd/notifyd.h
+@@ -28,7 +28,6 @@
+ 
+ #include <libnotify.h>
+ #include <mach/mach.h>
+-#include <launch.h>
+ #include <dispatch/dispatch.h>
+ #include <dispatch/private.h>
+ 

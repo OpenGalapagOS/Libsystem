@@ -418,6 +418,7 @@ static struct {
 	unsigned long start, start_of_worker, size, thread_data, own_port;
 } told_of_threads;
 static __thread unsigned own_port = 0x103;
+static __thread unsigned answers_to; // The port at which the thread gets the answers to what it asks of services.
 
 // The variables that each thread has of its own, by the number that stands for the library in the thread.
 static struct {
@@ -464,6 +465,33 @@ static void *begun(void *given)
 	__builtin_unreachable();
 }
 
+// The queues that a thread works for now: of a workloop its number, and of the manager 1.
+static unsigned long worked_for[256];
+static unsigned served_by[256];  // that thread
+static unsigned long *work_for(unsigned long queue)
+{
+	unsigned long *one = worked_for;
+	while (one < worked_for + 255 && *one != queue) {
+		one++;
+	}
+	return one;
+}
+
+// The workloops that a thread has which is none of theirs, in dispatch_sync(3). Nobody works for one until it is let
+// go.
+static struct owned {
+	unsigned long queue;
+	unsigned owner;
+} owned[256];
+static struct owned *owner_of(unsigned long queue)
+{
+	struct owned *one = owned, *place = owned;
+	for (; one < owned + 256 && (!one->owner || one->queue != queue); one++) {
+		place = one->owner ? place : one;
+	}
+	return one < owned + 256 ? one : place;
+}
+
 static int begin(unsigned long function, unsigned long thread, unsigned long stack, const unsigned long *more,
     unsigned long for_queue)
 {
@@ -472,6 +500,7 @@ static int begin(unsigned long function, unsigned long thread, unsigned long sta
 	pthread_t theirs_is;
 
 	its->port = made(PORT);
+	served_by[work_for(for_queue) - worked_for] = for_queue ? its->port : 0;
 	its->function = function;
 	its->works_for = for_queue;
 	its->stack = stack;
@@ -501,25 +530,18 @@ struct event {
 	long data;
 	unsigned long rest[4];
 };
-enum { ADD = 1, DELETE = 2, ENABLE = 4, DISABLE = 8, ONCE = 0x10, CLEAR = 0x20, UNTIL_ENABLED = 0x80 };
-enum { A_TIMER = -7, TOLD = -10, PRESSURE = -14, PORTS = -8, LOOP = -17, TRIGGER = 0x1000000, MANAGER = 0x2000000 };
+enum { ADD = 1, DELETE = 2, ENABLE = 4, DISABLE = 8, ONCE = 0x10, CLEAR = 0x20, UNTIL_ENABLED = 0x80,
+       ITS_OWN = 0x180 };
+enum { A_TIMER = -7, TOLD = -10, PRESSURE = -14, PORTS = -8, LOOP = -17, LET_GO = 0x20, FIND_OWNER = 0x80,
+       SIGNAL = -6, PROCESS = -5, FILE_CHANGES = -4, TRIGGER = 0x1000000, MANAGER = 0x2000000 };
 enum { REQUEST = 1, WAIT = 4, WAKE = 8, MAY_BE_LATE = 0x100, WRONG = 0x4000 };
 static struct watched {
 	struct event event;
 	unsigned long queue;
 	int is, off, happened;
+	int leaves;  // It is to go, which is said once more when who has its last event is done with that.
 	long deadline;
 } watching[256];
-// The queues that a thread works for now: of a workloop its number, and of the manager 1.
-static unsigned long worked_for[256];
-static unsigned long *work_for(unsigned long queue)
-{
-	unsigned long *one = worked_for;
-	while (one < worked_for + 255 && *one != queue) {
-		one++;
-	}
-	return one;
-}
 
 // A thread that libpthread did not ask for by itself, for libdispatch. It gets the work, or an event.
 static int begin_worker(unsigned class_of, const struct event *event, unsigned long queue)
@@ -564,18 +586,30 @@ static long tell_events(void)
 		if (one->deadline && (!next || one->deadline < next)) {
 			next = one->deadline;
 		}
-		if (one->event.filter == PORTS && !(one->event.which & 2)) { // That it takes the message too is not done here.
+		if (one->event.filter == PORTS && !one->leaves) {
 			long later;
 			one->happened = ready((unsigned)one->event.ident, &later) != 0;
 		}
 		unsigned long queue = one->queue ? one->queue : (one->event.class & MANAGER) != 0;
 		if (!one->happened || one->event.which & (WAIT | WAKE) * (one->event.filter == LOOP) ||
-		    (queue && *work_for(queue) == queue)) {
+		    (queue && *work_for(queue) == queue) ||
+		    (queue && owner_of(queue)->owner && owner_of(queue)->queue == queue)) {
 			continue;
 		}
 		struct event event = one->event;
 		event.data = event.filter == PORTS ? (long)event.ident : event.filter == A_TIMER;
 		event.which &= 0xFFFFFF;
+		if (one->leaves) {
+			event.flags = ITS_OWN | ONCE | DELETE;
+			event.which = 0;
+			event.data = 0;
+		} else if (event.filter == PORTS && event.which & 2) {
+			// It would take the message too. It always says that there is no room for it, so that it is asked for.
+			struct letter *letter = thing(ready((unsigned)event.ident, &(long){0}))->first;
+			event.which = 0x10004004;
+			event.rest[0] = 0;
+			event.rest[1] = letter ? letter->size : 48;
+		}
 		event.flags &= (unsigned short)~0x200; // It is there, which is what this would deny.
 		// A thread is asked for until the request is taken back.
 		one->happened = event.filter == LOOP;
@@ -616,9 +650,19 @@ static void *clockwork(void *nothing)
 }
 
 // What a thread has to say to a workloop. Gives the error.
-static int say_to_loop(struct event *event, struct watched *its)
+static int say_to_loop(struct event *event, struct watched *its, unsigned long queue)
 {
 	unsigned long *state = (unsigned long *)event->rest[1];
+	struct owned *its_owner = owner_of(queue);
+	if (event->which & LET_GO && its_owner->queue == queue && (its_owner->owner & ~3u) == (own_port & ~3u)) {
+		its_owner->owner = 0;
+	}
+	if (event->which & FIND_OWNER && state && !((*state ^ event->rest[3]) & event->rest[2])) {
+		// The one who works for it is no owner.
+		unsigned long *place = work_for(queue);
+		unsigned owner = (unsigned)*state & ~3u, works = *place == queue ? served_by[place - worked_for] : 0;
+		*its_owner = (struct owned){queue, owner == (works & ~3u) ? 0 : owner};
+	}
 	if (state && (*state ^ event->rest[3]) & event->rest[2]) {
 		event->rest[3] = *state;
 		return 70; // ESTALE
@@ -650,9 +694,10 @@ static int watch(struct event *all, int count, unsigned long queue)
 	}
 	for (struct event *event = all; event < all + count; event++) {
 		struct watched *its = NULL, *place = NULL;
-		// There is always memory, and of ports libdispatch watches the one that tells it which others are gone.
+		// There is always memory, no signal comes from outside, no process ends and
+		// nobody else changes a file.
 		if (event->filter != A_TIMER && event->filter != TOLD && event->filter != PRESSURE && event->filter != LOOP &&
-		    event->filter != PORTS) {
+		    event->filter != PORTS && event->filter != SIGNAL && event->filter != PROCESS && event->filter != FILE_CHANGES) {
 			return -1;
 		}
 		for (struct watched *one = watching; one < watching + 256; one++) {
@@ -669,7 +714,7 @@ static int watch(struct event *all, int count, unsigned long queue)
 		}
 		if (event->filter == LOOP) {
 			pthread_cond_broadcast(&changed);
-			int error = say_to_loop(event, its);
+			int error = say_to_loop(event, its, queue);
 			if (error == 70 && its == place) {
 				its->is = 0;
 			}
@@ -682,6 +727,21 @@ static int watch(struct event *all, int count, unsigned long queue)
 			continue;
 		}
 		if (!its) {
+			continue;
+		}
+		if (event->flags & DELETE && !(event->flags & ENABLE) && its->off &&
+		    (its->event.flags & ITS_OWN) == ITS_OWN) {
+			// A thread has an event of it.
+			struct event told = *event;
+			told.flags |= WRONG;
+			told.data = 36; // EINPROGRESS
+			its->leaves = 1;
+			all[wrong++] = told;
+			continue;
+		}
+		if (its->leaves) {
+			its->happened = (event->flags & ENABLE) != 0;
+			its->off = !its->happened;
 			continue;
 		}
 		if (event->flags & ADD && event->filter == A_TIMER) {
@@ -870,6 +930,9 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 	case MACH << 16 | 27: // thread_self
 		*got = own_port;
 		break;
+	case MACH << 16 | 50: // thread_get_special_reply_port
+		*got = thing(answers_to) ? answers_to : (answers_to = made(PORT));
+		break;
 	case UNIX << 16 | 372: // thread_selfid
 		*got = own_port >> 8;
 		break;
@@ -974,7 +1037,11 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		answered = *got >= 0;
 		break;
 	case UNIX << 16 | 367: // workq_open
-	case UNIX << 16 | 331: // disable_threadsignal: no signal comes from outside
+	case UNIX << 16 | 331: // disable_threadsignal, and sigaction: no signal comes from outside
+	case UNIX << 16 | 46:
+		if (number == 46 && a[2]) {
+			memset((void *)a[2], 0, 16);
+		}
 		break;
 	default:
 		answered = 0;

@@ -2,6 +2,7 @@
 // The log service, without the service (include/os/log.h).
 #include <os/log.h>
 #include <os/log_private.h>
+#include <os/trace_private.h>
 #include <string.h>
 
 struct os_log_s {
@@ -11,6 +12,7 @@ struct os_log_s _os_log_default;
 
 void _libtrace_init(void) {}
 void _libtrace_fork_child(void) {}
+void os_trace_set_mode(uint32_t mode) {}
 
 os_log_t os_log_create(const char *subsystem, const char *category) { return OS_LOG_DEFAULT; }
 bool os_log_type_enabled(os_log_t log, os_log_type_t type) { return false; }

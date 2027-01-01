@@ -471,6 +471,7 @@ class Headers:
         probes(self.src / "objc4/runtime/objc-probes.d", local / "objc-probes.h")
         probes(self.src / "libmalloc/src/magmallocProvider.d", local / "magmallocProvider.h")
         probes(self.src / "libpthread/src/plockstat.d", local / "plockstat.h")
+        probes(self.src / "Libnotify/notify_probes.d", local / "notify_probes.h")
         # Only the headers of dyld's own folder are called Fixups.h.
         (local / "Fixup.h").write_text('#include "Fixups.h"\n')
 

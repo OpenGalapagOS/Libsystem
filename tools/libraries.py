@@ -23,7 +23,7 @@ SYSTEM = "/usr/lib/system"
 OWN = ["-iwithsysroot", "/usr/local/include"]
 PRIVATE = [*OWN, "-iwithsysroot", "/System/Library/Frameworks/System.framework/PrivateHeaders"]
 # The programs that are built with the base, and where each is in the system.
-PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl"}
+PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl", "notifyd": "/usr/sbin/notifyd"}
 # A library that is linked before those it calls: a name nobody has is left open.
 ANY_NAME = "-Wl,-undefined,dynamic_lookup"
 COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
@@ -685,6 +685,61 @@ class Libraries:
                                                 *PRIVATE])
         self.member("xpc", objects, *aliases(root / "aliases", ""))
 
+    def notify_messages(self, library):
+        """The messages between libsystem_notify and notifyd, as mig writes them for both."""
+        made = self.made / "notify"
+        made.mkdir(parents=True, exist_ok=True)
+        root = self.src / "Libnotify"
+        for name in ("notify_ipc", "notify_old_ipc"):
+            self.generate(library, f"{name}.defs", lambda: mig(
+                self.host, self.sdk,
+                [f"-I{root}", "-user", made / f"{name}User.c", "-header", made / f"{name}.h",
+                 "-server", made / f"{name}Server.c", "-sheader", made / f"{name}Server.h", root / f"{name}.defs"],
+                self.b.llvm, self.processor.name))
+        # What the kernel says of ports, for the one who gets it.
+        self.generate(library, "notify.defs", lambda: mig(
+            self.host, self.sdk,
+            ["-DMACH_NOTIFY_SEND_POSSIBLE_EXPECTED=1", "-user", "/dev/null", "-header", "/dev/null",
+             "-server", made / "notifyServer.c", "-sheader", made / "notifyServer.h",
+             self.sdk / "usr/include/mach/notify.defs"],
+            self.b.llvm, self.processor.name))
+        return made
+
+    def notify_flags(self):
+        return ["-Os", "-std=gnu11", "-fblocks", "-fno-exceptions", "-D__DARWIN_NON_CANCELABLE=1",
+                "-I", str(self.made / "notify"), *includes(self.src / "Libnotify", ". notifyd"),
+                "-I", str(self.sdk / "internal"), *PRIVATE]
+
+    def system_notify(self):
+        made = self.notify_messages("system_notify")
+        root = self.src / "Libnotify"
+        objects = self.b.compile("system_notify", [
+            *(Unit(root / f"{name}.c", []) for name in ("libnotify", "notify_client", "table")),
+            *(Unit(made / f"{name}User.c", []) for name in ("notify_ipc", "notify_old_ipc"))],
+            [*self.notify_flags(), "-fvisibility=hidden"])
+        self.member("system_notify", objects, self.crash, version=self.pins["Libnotify_version"])
+
+    def notifyd(self, libraries):
+        root, made = self.src / "Libnotify", self.made / "notify"
+        objects = self.b.compile("notifyd", [
+            *(Unit(path, []) for path in sorted((root / "notifyd").glob("*.c"))),
+            *(Unit(root / f"{name}.c", []) for name in ("libnotify", "table")),
+            *(Unit(made / f"{name}Server.c", []) for name in ("notify_ipc", "notify"))],
+            [*self.notify_flags(), "-DSINGLE_THREADED_NOTIFY_STATE=1"])
+        self.program("notifyd", objects, self.crash, *libraries)
+        # What launchd is told of it, and the names that it watches and keeps for some.
+        for source, place in (
+                ("com.apple.notifyd.plist", "System/Library/LaunchDaemons/com.apple.notifyd.plist"),
+                ("notify.conf.MacOSX", "private/etc/notify.conf")):
+            target = self.b.root / place
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / "notifyd" / source, target)
+
+    def program(self, name, objects, *libraries):
+        target = self.b.root / PROGRAMS[name][1:]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.b.link(name, objects, target, [*libraries, "-Wl,-undefined,error"])
+
     def services(self):
         """The members Apple does not publish: this repository's own (lib/). Those of a service say
         that it is not there."""
@@ -696,7 +751,6 @@ class Libraries:
             "system_sanitizers": "sanitizers.c",
             "system_sandbox": "sandbox.c",
             "system_configuration": "configuration.c",
-            "system_notify": "notify.c",
             "system_asl": "asl.c",
         }.items():
             units = [self.own(source) for source in sources.split()]
@@ -880,14 +934,13 @@ class Libraries:
         hello = self.b.compile("hello", [Unit(self.here / "hello/hello.c", [])], ["-Os"])
         self.b.link("hello", hello, self.b.root / "hello",
                     [tree, "-Wl,-undefined,error", system])
+        self.notifyd([tree, system])
         # The first process and its command, of launchd's repository.
-        for name, path in PROGRAMS.items():
+        for name in ("launchd", "launchctl"):
             sources = sorted((self.src / "launchd" / name).glob("*.c"))
             objects = self.b.compile(name, [Unit(source, []) for source in sources], [
                 "-Os", "-std=gnu17", "-fblocks", *PRIVATE])
-            target = self.b.root / path[1:]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            self.b.link(name, objects, target, [tree, "-Wl,-undefined,error", system])
+            self.program(name, objects, tree, system)
 
     def objc(self):
         root = self.src / "objc4"
@@ -929,7 +982,7 @@ class Libraries:
         for step in (self.crash_info, self.compiler_rt, self.unwind, self.cxxabi, self.cxx,
                      self.system_kernel, self.system_platform, self.system_pthread,
                      self.system_malloc, self.system_c, self.system_darwin, self.small_ones,
-                     self.system_info, self.dispatch, self.xpc, self.system_m, self.services, self.dyld,
+                     self.system_info, self.dispatch, self.xpc, self.system_m, self.system_notify, self.services, self.dyld,
                      self.objc, self.umbrella, self.above):
             # One library whose sources are not as expected does not hide what the others say.
             self.generate("build", step.__name__, step)
