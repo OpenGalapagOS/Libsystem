@@ -9,3 +9,6 @@
 /* The functions on a state of the caller's, which OpenSSL advises programs against. */
 #define OPENSSL_SUPPRESS_DEPRECATED
 #define OPENSSL_NO_ASM
+#ifndef RC4_INT
+#define RC4_INT unsigned int
+#endif
