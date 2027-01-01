@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -344,6 +345,9 @@ static int files(int number, unsigned long *a, long *got)
 	case 6: // close
 	case 399:
 		*got = close((int)a[0]);
+		return 1;
+	case 230: // poll. What may come has the same numbers on Linux.
+		*got = poll((void *)a[0], (unsigned)a[1], (int)a[2]);
 		return 1;
 	case 3: // read
 	case 396:
