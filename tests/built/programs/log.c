@@ -84,6 +84,10 @@ static void check_activities(void)
 		});
 	});
 	SAME(runs, 2);
+	{
+		os_activity_scope(one);
+		SAME(os_activity_get_identifier(OS_ACTIVITY_CURRENT, NULL), its);
+	}
 	SAME(os_activity_get_identifier(OS_ACTIVITY_CURRENT, NULL), none);
 	os_release(one);
 	CHECK(!os_signpost_enabled(OS_LOG_DEFAULT));

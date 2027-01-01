@@ -43,6 +43,11 @@ OS_EXPORT void _os_activity_initiate(void *library, const char *name, os_activit
 /* The activity of this thread, until the state is given back. */
 OS_EXPORT void os_activity_scope_enter(os_activity_t activity, os_activity_scope_state_t state);
 OS_EXPORT void os_activity_scope_leave(os_activity_scope_state_t state);
+/* The same for the rest of the block that it stands in. */
+#define os_activity_scope(activity) \
+	__attribute__((cleanup(os_activity_scope_leave), unused)) \
+	struct os_activity_scope_state_s OS_CONCAT(_its_scope, __LINE__); \
+	os_activity_scope_enter(activity, &OS_CONCAT(_its_scope, __LINE__))
 /* 0 for no activity. */
 OS_EXPORT os_activity_id_t os_activity_get_identifier(os_activity_t activity, os_activity_id_t *parent);
 #define os_activity_label_useraction(name) _os_activity_label_useraction(&__dso_handle, name)
