@@ -66,7 +66,7 @@ struct letter {
 };
 static struct thing {
 	int kind, limit;
-	unsigned in;  // the set it is in
+	unsigned in[16];  // the sets it is in
 	struct letter *first;
 	long count, deadline;  // of a semaphore, and of a timer
 } things[4096];
@@ -76,6 +76,17 @@ static struct thing *thing(unsigned name)
 {
 	unsigned at = name >> 8;
 	return at >= FIRST && at < LAST && (name & 0xFF) == 3 && things[at].kind ? &things[at] : NULL;
+}
+
+// Where a port has the set, or a free place for 0.
+static unsigned *in_set(struct thing *it, unsigned set)
+{
+	for (int one = 0; one < 16; one++) {
+		if (it->in[one] == set) {
+			return &it->in[one];
+		}
+	}
+	return NULL;
 }
 
 static unsigned made(int kind)
@@ -111,7 +122,7 @@ static unsigned ready(unsigned name, long *next)
 	for (unsigned at = FIRST; at < LAST; at++) {
 		struct thing *it = &things[at];
 		unsigned its = at << 8 | 3;
-		if (!it->kind || (its != name && it->in != name)) {
+		if (!it->kind || (its != name && !in_set(it, name))) {
 			continue;
 		}
 		if (it->first || (it->deadline && it->deadline <= now)) {
@@ -376,7 +387,7 @@ struct event {
 	unsigned long rest[4];
 };
 enum { ADD = 1, DELETE = 2, ENABLE = 4, DISABLE = 8, ONCE = 0x10, CLEAR = 0x20, UNTIL_ENABLED = 0x80 };
-enum { A_TIMER = -7, TOLD = -10, PRESSURE = -14, LOOP = -17, TRIGGER = 0x1000000, MANAGER = 0x2000000 };
+enum { A_TIMER = -7, TOLD = -10, PRESSURE = -14, PORTS = -8, LOOP = -17, TRIGGER = 0x1000000, MANAGER = 0x2000000 };
 enum { REQUEST = 1, WAIT = 4, WAKE = 8, MAY_BE_LATE = 0x100, WRONG = 0x4000 };
 static struct watched {
 	struct event event;
@@ -451,6 +462,23 @@ static long tell_events(void)
 	return next;
 }
 
+// What is watched, for a test that takes too long.
+static void tell_of_events(void)
+{
+	for (struct watched *one = watching; one < watching + 256; one++) {
+		if (one->is) {
+			fprintf(stderr, "watches %d, of %lx in %lx, %s%s, in %ld us\n", one->event.filter, one->event.ident,
+			    one->queue, one->off ? "off" : "on", one->happened ? ", it happened" : "",
+			    one->deadline ? (one->deadline - ticks()) / 1000 : 0);
+		}
+	}
+	for (int one = 0; one < 256; one++) {
+		if (worked_for[one]) {
+			fprintf(stderr, "a thread works for %lx\n", worked_for[one]);
+		}
+	}
+}
+
 static void *clockwork(void *nothing)
 {
 	pthread_mutex_lock(&lock);
@@ -495,8 +523,9 @@ static int watch(struct event *all, int count, unsigned long queue)
 	}
 	for (struct event *event = all; event < all + count; event++) {
 		struct watched *its = NULL, *place = NULL;
-		// There is always memory.
-		if (event->filter != A_TIMER && event->filter != TOLD && event->filter != PRESSURE && event->filter != LOOP) {
+		// There is always memory, and of ports libdispatch watches the one that tells it which others are gone.
+		if (event->filter != A_TIMER && event->filter != TOLD && event->filter != PRESSURE && event->filter != LOOP &&
+		    event->filter != PORTS) {
 			return -1;
 		}
 		for (struct watched *one = watching; one < watching + 256; one++) {
@@ -590,7 +619,13 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		if (!(it = thing((unsigned)a[1]))) {
 			*got = NO_NAME;
 		} else {
-			it->in = number == 22 ? (unsigned)a[2] : 0;
+			unsigned *its = in_set(it, (unsigned)a[2]), *place = in_set(it, 0);
+			if (number == 23 && its) {
+				*its = 0;
+			} else if (number == 22 && !its && place) {
+				*place = (unsigned)a[2];
+			}
+			*got = number == 22 && !its && !place ? 6 : 0;
 			pthread_cond_broadcast(&changed);
 		}
 		break;
@@ -607,6 +642,16 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		} else {
 			unmade(it);
 		}
+		break;
+	case MACH << 16 | 76: // mach_port_type(task, name, type)
+		if (!(it = thing((unsigned)a[1]))) {
+			*got = NO_NAME;
+		} else {
+			*(unsigned *)a[2] = it->kind == SET ? 1 << 19 : 3 << 16;
+		}
+		break;
+	case MACH << 16 | 77: // mach_port_request_notification: of a port that goes nobody is told
+		*(unsigned *)a[6] = 0;
 		break;
 	case MACH << 16 | 91: // mk_timer_create
 		*got = made(TIMER);
@@ -764,6 +809,9 @@ static int waits(int kind, int number, unsigned long *a, long *got, int *error)
 		} else if (a[0] != 0x400 && a[0] != 0x80 && a[0] != 0x200) {
 			answered = 0;
 		}
+		break;
+	case UNIX << 16 | 336: // proc_info, with which a thread says its name
+		answered = a[0] == 5 && a[2] == 2;
 		break;
 	case UNIX << 16 | 374: // kevent_qos(queue, what to watch, how many, ...), and kevent_id for a workloop
 	case UNIX << 16 | 375:
