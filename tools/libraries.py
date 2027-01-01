@@ -23,7 +23,8 @@ SYSTEM = "/usr/lib/system"
 OWN = ["-iwithsysroot", "/usr/local/include"]
 PRIVATE = [*OWN, "-iwithsysroot", "/System/Library/Frameworks/System.framework/PrivateHeaders"]
 # The programs that are built with the base, and where each is in the system.
-PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl", "notifyd": "/usr/sbin/notifyd"}
+PROGRAMS = {"launchd": "/sbin/launchd", "launchctl": "/bin/launchctl", "notifyd": "/usr/sbin/notifyd",
+            "cfprefsd": "/usr/sbin/cfprefsd"}
 # A library that is linked before those it calls: a name nobody has is left open.
 ANY_NAME = "-Wl,-undefined,dynamic_lookup"
 COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
@@ -947,12 +948,14 @@ class Libraries:
         self.b.link("hello", hello, self.b.root / "hello",
                     [tree, "-Wl,-undefined,error", system])
         self.notifyd([tree, system])
-        # The first process and its command, of launchd's repository.
-        for name in ("launchd", "launchctl"):
+        # The first process, its command and its services, of launchd's repository.
+        for name in ("launchd", "launchctl", "cfprefsd"):
             sources = sorted((self.src / "launchd" / name).glob("*.c"))
             objects = self.b.compile(name, [Unit(source, []) for source in sources], [
                 "-Os", "-std=gnu17", "-fblocks", *PRIVATE])
             self.program(name, objects, tree, system)
+            for description in (self.src / "launchd" / name).glob("*.plist"):
+                shutil.copy(description, self.b.root / "System/Library/LaunchDaemons")
 
     def objc(self):
         root = self.src / "objc4"

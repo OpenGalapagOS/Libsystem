@@ -1,69 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// notifyd in one program with those who use it. Its port comes from a launchd that is only a list of one, and the
-// messages between both sides are the kernel's. notifyd turns notifications off for itself, which would be off for the
-// others here, and it waits for its queues on the main thread, which the others have.
-#include "src/launchd/launchd/service.c"
-#include "src/launchd/launchd/system.c"
-#include <bench.h>
-#include <pthread.h>
-#include <notify.h>
-#include <notify_private.h>
-
-int notifyd_main(int count, const char *arguments[]);
+// notifyd, and each way that a program learns of a notification.
+#include <services.h>
 
 static const char *const NAME = "org.example.changed";
-static pthread_t server;
-static int starts;
-
-static void *serve(void *nothing)
-{
-	const char *arguments[] = {"notifyd", NULL};
-	notifyd_main(1, arguments);
-	return NULL;
-}
-
-static pid_t start_here(struct service *service, mach_port_t bootstrap, int *error)
-{
-	CHECK(!strcmp(service->program, "/usr/sbin/notifyd"));
-	starts++;
-	pthread_create(&server, NULL, serve, NULL);
-	return getpid();
-}
-
-static void signal_here(pid_t process, int number, bool to_group) {}
-
-static bool comes(int (^what)(void), int is)
-{
-	for (int count = 0; count < 500; count++) {
-		if (what() == is) {
-			return true;
-		}
-		usleep(10000);
-	}
-	return false;
-}
-
-static void begin_launchd(void)
-{
-	static const struct processes here = {start_here, signal_here};
-	dispatch_queue_t queue = dispatch_queue_create("launchd", DISPATCH_QUEUE_SERIAL);
-	static const char TEXT[] = {
-#embed "src/Libnotify/notifyd/com.apple.notifyd.plist"
-	};
-	xpc_object_t question = xpc_dictionary_create_empty(), answer = NULL;
-	xpc_object_t description = xpc_create_from_plist(TEXT, sizeof(TEXT));
-
-	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &bootstrap_port);
-	mach_port_insert_right(mach_task_self(), bootstrap_port, bootstrap_port, MACH_MSG_TYPE_MAKE_SEND);
-	dispatch_sync(queue, ^{ system_begin(&here, queue, bootstrap_port); });
-	xpc_dictionary_set_string(question, "ask", "load");
-	xpc_dictionary_set_value(question, "description", description);
-	CHECK(xpc_port_ask(bootstrap_port, question, &answer) == KERN_SUCCESS);
-	CHECK(xpc_dictionary_get_int64(answer, "error") == 0);
-	xpc_release(answer);
-	xpc_release(question);
-	xpc_release(description);
-}
+struct program programs[] = {{"/usr/sbin/notifyd", run_notifyd}, {}};
 
 int bench_main(void)
 {
@@ -77,12 +17,13 @@ int bench_main(void)
 	} message;
 
 	begin_launchd();
+	load_notifyd();
 
 	// The first who asks makes notifyd begin.
-	SAME(starts, 0);
+	SAME(programs[0].starts, 0);
 	dispatch_queue_t queue = dispatch_queue_create("mine", DISPATCH_QUEUE_SERIAL);
 	SAME(notify_register_dispatch(NAME, &blocks, queue, ^(int token) { seen++; }), NOTIFY_STATUS_OK);
-	SAME(starts, 1);
+	SAME(programs[0].starts, 1);
 	CHECK(notify_is_valid_token(blocks) && !notify_is_valid_token(4711));
 
 	// Each way to learn of it. The first look always says that something changed.
@@ -134,11 +75,6 @@ int bench_main(void)
 	SAME(notify_post(NAME), NOTIFY_STATUS_OK);
 	usleep(50000);
 	dispatch_sync(queue, ^{ SAME(seen, 2); });
-	SAME(starts, 1);
+	SAME(programs[0].starts, 1);
 	return 0;
 }
-
-#define main notifyd_main
-#define notify_set_options(options) ((void)(options))
-#define dispatch_main() pthread_exit(NULL)
-#include "src/Libnotify/notifyd/notifyd.c"
