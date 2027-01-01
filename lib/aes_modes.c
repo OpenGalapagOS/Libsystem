@@ -7,6 +7,23 @@
 #include <openssl/aes.h>
 #include <stdint.h>
 #include <string.h>
+#include "aes_hw.h"
+
+static inline void aes_block_enc(const unsigned char in[16], unsigned char out[16], const AES_KEY *ks)
+{
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) { aes_ni_enc_block(ks, in, out); return; }
+#endif
+	AES_encrypt(in, out, ks);
+}
+
+static inline void aes_block_dec(const unsigned char in[16], unsigned char out[16], const AES_KEY *ks)
+{
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) { aes_ni_dec_block(ks, in, out); return; }
+#endif
+	AES_decrypt(in, out, ks);
+}
 
 static void put_be64(unsigned char out[8], uint64_t v)
 {
@@ -103,7 +120,7 @@ static int xts_set_tweak(const ccxts_ctx *ctx, ccxts_tweak *tweak, const void *i
 	if (!ctx || !tweak || !iv)
 		return CCERR_PARAMETER;
 	const struct xts_ctx *xc = (const struct xts_ctx *)ctx;
-	AES_encrypt((const unsigned char *)iv, (unsigned char *)tweak, &xc->ks2);
+	aes_block_enc((const unsigned char *)iv, (unsigned char *)tweak, &xc->ks2);
 	return CCERR_OK;
 }
 
@@ -119,9 +136,9 @@ static void *xts_crypt_blocks(const ccxts_ctx *ctx, ccxts_tweak *tweak, size_t n
 	for (size_t i = 0; i < nblocks; i++) {
 		xor16(tmp, src + i * 16, t);
 		if (xc->decrypt)
-			AES_decrypt(tmp, tmp, &xc->ks1);
+			aes_block_dec(tmp, tmp, &xc->ks1);
 		else
-			AES_encrypt(tmp, tmp, &xc->ks1);
+			aes_block_enc(tmp, tmp, &xc->ks1);
 		xor16(dst + i * 16, tmp, t);
 		xts_gf128_mul_alpha(t);
 	}
@@ -236,6 +253,9 @@ struct gcm_ctx {
 
 static void ghash_mul(unsigned char x[16], const unsigned char h[16])
 {
+#if defined(AES_HW_X86) || defined(AES_HW_ARM64)
+	if (aes_hw_available()) { ghash_hw_mul(x, h); return; }
+#endif
 	uint64_t vh = get_be64(h);
 	uint64_t vl = get_be64(h + 8);
 	uint64_t zh = 0, zl = 0;
@@ -333,7 +353,7 @@ static int gcm_init_common(int decrypt, ccgcm_ctx *ctx, size_t key_len, const vo
 	if (AES_set_encrypt_key(key, (int)(key_len * 8), &gc->ks) != 0)
 		return CCERR_PARAMETER;
 	unsigned char zero[16] = {0};
-	AES_encrypt(zero, gc->h, &gc->ks);
+	aes_block_enc(zero, gc->h, &gc->ks);
 	gc->state = GCM_STATE_NEED_IV;
 	return CCERR_OK;
 }
@@ -411,7 +431,7 @@ static int gcm_crypt_fn(ccgcm_ctx *ctx, size_t nbytes, const void *in, void *out
 	unsigned char *dst = (unsigned char *)out;
 	for (size_t i = 0; i < nbytes; i++) {
 		if (gc->ks_pos == 0) {
-			AES_encrypt(gc->ctr, gc->ks_buf, &gc->ks);
+			aes_block_enc(gc->ctr, gc->ks_buf, &gc->ks);
 			gcm_inc32(gc->ctr);
 		}
 		unsigned char c_in = src[i];
@@ -440,7 +460,7 @@ static int gcm_finalize_fn(ccgcm_ctx *ctx, size_t tag_nbytes, void *tag)
 	ghash_update_block(gc, len_block);
 
 	unsigned char s[16];
-	AES_encrypt(gc->j0, s, &gc->ks);
+	aes_block_enc(gc->j0, s, &gc->ks);
 	xor16(s, s, gc->ghash);
 
 	// The tag is written when decrypting too. CCCryptorGCMFinal reports success even for a wrong
@@ -566,7 +586,7 @@ static void ccm_mac_bytes(const AES_KEY *ks, struct _ccmode_ccm_nonce *nc,
 	for (size_t i = 0; i < len; i++) {
 		nc->b[nc->pad_len++] ^= data[i];
 		if (nc->pad_len == 16) {
-			AES_encrypt(nc->b, nc->b, ks);
+			aes_block_enc(nc->b, nc->b, ks);
 			nc->pad_len = 0;
 		}
 	}
@@ -636,7 +656,7 @@ static int ccm_set_iv_fn(ccccm_ctx *ctx, ccccm_nonce *nonce_ctx, size_t nonce_nb
 		b0[15 - i] = (unsigned char)(rem & 0xff);
 		rem >>= 8;
 	}
-	AES_encrypt(b0, nc->b, &cc->ks);
+	aes_block_enc(b0, nc->b, &cc->ks);
 
 	// Format A_0 (counter block 0) for final tag encryption.
 	nc->a0[0] = (unsigned char)(q - 1);
@@ -695,7 +715,7 @@ static int ccm_crypt_fn(ccccm_ctx *ctx, ccccm_nonce *nonce_ctx, size_t nbytes,
 	struct _ccmode_ccm_nonce *nc = (struct _ccmode_ccm_nonce *)nonce_ctx;
 	if (nc->state == CCM_STATE_AAD) {
 		if (nc->pad_len > 0) {
-			AES_encrypt(nc->b, nc->b, &cc->ks);
+			aes_block_enc(nc->b, nc->b, &cc->ks);
 			nc->pad_len = 0;
 		}
 		nc->state = CCM_STATE_DATA;
@@ -707,7 +727,7 @@ static int ccm_crypt_fn(ccccm_ctx *ctx, ccccm_nonce *nonce_ctx, size_t nbytes,
 
 	for (size_t i = 0; i < nbytes; i++) {
 		if (nc->ctr_idx == 0) {
-			AES_encrypt(nc->ctr, nc->keystream, &cc->ks);
+			aes_block_enc(nc->ctr, nc->keystream, &cc->ks);
 			ccm_ctr_inc(nc->ctr, q);
 		}
 		unsigned char x = src[i];
@@ -728,11 +748,11 @@ static int ccm_finalize_fn(ccccm_ctx *ctx, ccccm_nonce *nonce_ctx, void *mac)
 	struct ccm_ctx *cc = (struct ccm_ctx *)ctx;
 	struct _ccmode_ccm_nonce *nc = (struct _ccmode_ccm_nonce *)nonce_ctx;
 	if (nc->pad_len > 0) {
-		AES_encrypt(nc->b, nc->b, &cc->ks);
+		aes_block_enc(nc->b, nc->b, &cc->ks);
 		nc->pad_len = 0;
 	}
 	unsigned char s0[16];
-	AES_encrypt(nc->a0, s0, &cc->ks);
+	aes_block_enc(nc->a0, s0, &cc->ks);
 	unsigned char *m = (unsigned char *)mac;
 	for (size_t i = 0; i < nc->mac_size; i++)
 		m[i] = (unsigned char)(nc->b[i] ^ s0[i]);
