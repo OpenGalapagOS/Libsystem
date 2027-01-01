@@ -1,0 +1,244 @@
+Sign the pointers of a block again when it is copied
+
+Licence: Apache License 2.0 with Runtime Library Exception, as the files it changes.
+
+diff --git a/src/BlocksRuntime/Block_signing.h b/src/BlocksRuntime/Block_signing.h
+new file mode 100644
+index 0000000..99f4f8e
+--- /dev/null
++++ b/src/BlocksRuntime/Block_signing.h
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: Apache-2.0
++// Written for GalapagOS after Clang's documents on block and pointer authentication ("Pointer Authentication",
++// PointerAuthentication.md) and the schemas its front end chooses for arm64e (CompilerInvocation.cpp).
++//
++// On arm64e the pointers in a block are signed, each for the place it is at:
++//
++//   isa                                data key A, place and 0x6AE1
++//   invoke                             instruction key A, place
++//   copy and dispose, of a descriptor  instruction key A, place
++//   keep and destroy, of a __block     instruction key A, place
++//   descriptor                         data key A, place and 0xC0BB, but only if the compiler was asked for it
++//
++// So a copy of a block cannot take them as they are: each has to be signed again for its new place. Elsewhere all
++// of this is nothing.
++
++#ifndef _BLOCK_SIGNING_H_
++#define _BLOCK_SIGNING_H_
++
++#if __has_feature(ptrauth_calls) && !defined(BLOCKS_SIGN_POINTERS)
++#define BLOCKS_SIGN_POINTERS 1
++#endif
++
++#if BLOCKS_SIGN_POINTERS
++
++#include <ptrauth.h>
++
++enum {
++    BLOCK_ISA_DISCRIMINATOR = 0x6AE1,
++    BLOCK_DESCRIPTOR_DISCRIMINATOR = 0xC0BB
++};
++
++#if __has_feature(ptrauth_calls)
++// What the compiler's own calls expect of a pointer to a function.
++#define BLOCK_CALLABLE(place) \
++    ptrauth_auth_function(*(place), ptrauth_key_asia, (ptrauth_extra_data_t)(place))
++#else
++#define BLOCK_CALLABLE(place) ((__typeof__(*(place)))ptrauth_auth_data((void *)*(place), ptrauth_key_asia, \
++                                                                      (ptrauth_extra_data_t)(place)))
++#endif
++
++// A pointer to a function from one place to another.
++#define BLOCK_MOVE_FUNCTION(to, from) \
++    (*(to) = (__typeof__(*(to)))ptrauth_auth_and_resign((void *)*(from), \
++        ptrauth_key_asia, (ptrauth_extra_data_t)(from), \
++        ptrauth_key_asia, (ptrauth_extra_data_t)(to)))
++
++#define BLOCK_SET_ISA(to, class) \
++    (*(to) = ptrauth_sign_unauthenticated((void *)(class), ptrauth_key_asda, \
++        ptrauth_blend_discriminator((to), BLOCK_ISA_DISCRIMINATOR)))
++
++static inline void *_Block_descriptor_at(void *const *place) {
++    // Without the option it has no signature, and then stripping changes nothing.
++    if (ptrauth_strip(*place, ptrauth_key_asda) == *place) return *place;
++    return ptrauth_auth_data(*place, ptrauth_key_asda,
++                             ptrauth_blend_discriminator(place, BLOCK_DESCRIPTOR_DISCRIMINATOR));
++}
++
++static inline void _Block_move_descriptor(void **to, void *const *from) {
++    void *descriptor = _Block_descriptor_at(from);
++    *to = descriptor == *from ? descriptor
++        : ptrauth_sign_unauthenticated(descriptor, ptrauth_key_asda,
++                                       ptrauth_blend_discriminator(to, BLOCK_DESCRIPTOR_DISCRIMINATOR));
++}
++
++#else
++
++#define BLOCK_CALLABLE(place) (*(place))
++#define BLOCK_MOVE_FUNCTION(to, from) (*(to) = *(from))
++#define BLOCK_SET_ISA(to, class) (*(to) = (class))
++
++static inline void *_Block_descriptor_at(void *const *place) { return *place; }
++static inline void _Block_move_descriptor(void **to, void *const *from) { *to = *from; }
++
++#endif
++#endif
+diff --git a/src/BlocksRuntime/runtime.c b/src/BlocksRuntime/runtime.c
+index 4b7d4bf..713245a 100644
+--- a/src/BlocksRuntime/runtime.c
++++ b/src/BlocksRuntime/runtime.c
+@@ -8,6 +8,7 @@
+ //
+ 
+ #include "Block_private.h"
++#include "Block_signing.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -280,17 +281,15 @@ void _Block_use_RR2(const Block_callbacks_RR *callbacks) {
+ /****************************************************************************
+ Accessors for block descriptor fields
+ *****************************************************************************/
+-#if 0
+ static struct Block_descriptor_1 * _Block_descriptor_1(struct Block_layout *aBlock)
+ {
+-    return aBlock->descriptor;
++    return _Block_descriptor_at((void **)&aBlock->descriptor);
+ }
+-#endif
+ 
+ static struct Block_descriptor_2 * _Block_descriptor_2(struct Block_layout *aBlock)
+ {
+     if (! (aBlock->flags & BLOCK_HAS_COPY_DISPOSE)) return NULL;
+-    uint8_t *desc = (uint8_t *)aBlock->descriptor;
++    uint8_t *desc = (uint8_t *)_Block_descriptor_1(aBlock);
+     desc += sizeof(struct Block_descriptor_1);
+     return (struct Block_descriptor_2 *)desc;
+ }
+@@ -298,7 +297,7 @@ static struct Block_descriptor_2 * _Block_descriptor_2(struct Block_layout *aBlo
+ static struct Block_descriptor_3 * _Block_descriptor_3(struct Block_layout *aBlock)
+ {
+     if (! (aBlock->flags & BLOCK_HAS_SIGNATURE)) return NULL;
+-    uint8_t *desc = (uint8_t *)aBlock->descriptor;
++    uint8_t *desc = (uint8_t *)_Block_descriptor_1(aBlock);
+     desc += sizeof(struct Block_descriptor_1);
+     if (aBlock->flags & BLOCK_HAS_COPY_DISPOSE) {
+         desc += sizeof(struct Block_descriptor_2);
+@@ -308,7 +307,7 @@ static struct Block_descriptor_3 * _Block_descriptor_3(struct Block_layout *aBlo
+ 
+ static __inline bool _Block_has_layout(struct Block_layout *aBlock) {
+     if (! (aBlock->flags & BLOCK_HAS_SIGNATURE)) return false;
+-    uint8_t *desc = (uint8_t *)aBlock->descriptor;
++    uint8_t *desc = (uint8_t *)_Block_descriptor_1(aBlock);
+     desc += sizeof(struct Block_descriptor_1);
+     if (aBlock->flags & BLOCK_HAS_COPY_DISPOSE) {
+         desc += sizeof(struct Block_descriptor_2);
+@@ -321,7 +320,7 @@ static void _Block_call_copy_helper(void *result, struct Block_layout *aBlock)
+     struct Block_descriptor_2 *desc = _Block_descriptor_2(aBlock);
+     if (!desc) return;
+ 
+-    (*desc->copy)(result, aBlock); // do fixup
++    BLOCK_CALLABLE(&desc->copy)(result, aBlock); // do fixup
+ }
+ 
+ static void _Block_call_dispose_helper(struct Block_layout *aBlock)
+@@ -329,7 +328,14 @@ static void _Block_call_dispose_helper(struct Block_layout *aBlock)
+     struct Block_descriptor_2 *desc = _Block_descriptor_2(aBlock);
+     if (!desc) return;
+ 
+-    (*desc->dispose)(aBlock);
++    BLOCK_CALLABLE(&desc->dispose)(aBlock);
++}
++
++// What a copy of the bytes does not do where pointers are signed for their place.
++static void _Block_move_pointers(struct Block_layout *result, struct Block_layout *aBlock)
++{
++    BLOCK_MOVE_FUNCTION(&result->invoke, &aBlock->invoke);
++    _Block_move_descriptor((void **)&result->descriptor, (void **)&aBlock->descriptor);
+ }
+ 
+ /*******************************************************************************
+@@ -367,14 +373,16 @@ static void *_Block_copy_internal(const void *arg, const bool wantsOne) {
+     }
+ 
+     // Its a stack block.  Make a copy.
++    size_t size = _Block_descriptor_1(aBlock)->size;
+     if (!isGC) {
+-        struct Block_layout *result = malloc(aBlock->descriptor->size);
++        struct Block_layout *result = malloc(size);
+         if (!result) return NULL;
+-        memmove(result, aBlock, aBlock->descriptor->size); // bitcopy first
++        memmove(result, aBlock, size); // bitcopy first
++        _Block_move_pointers(result, aBlock);
+         // reset refcount
+         result->flags &= ~(BLOCK_REFCOUNT_MASK|BLOCK_DEALLOCATING);    // XXX not needed
+         result->flags |= BLOCK_NEEDS_FREE | 2;  // logical refcount 1
+-        result->isa = _NSConcreteMallocBlock;
++        BLOCK_SET_ISA(&result->isa, _NSConcreteMallocBlock);
+         _Block_call_copy_helper(result, aBlock);
+         return result;
+     }
+@@ -383,9 +391,10 @@ static void *_Block_copy_internal(const void *arg, const bool wantsOne) {
+         // This allows the copy helper routines to make non-refcounted block copies under GC
+         int32_t flags = aBlock->flags;
+         bool hasCTOR = (flags & BLOCK_HAS_CTOR) != 0;
+-        struct Block_layout *result = _Block_allocator(aBlock->descriptor->size, wantsOne, hasCTOR || _Block_has_layout(aBlock));
++        struct Block_layout *result = _Block_allocator(size, wantsOne, hasCTOR || _Block_has_layout(aBlock));
+         if (!result) return NULL;
+-        memmove(result, aBlock, aBlock->descriptor->size); // bitcopy first
++        memmove(result, aBlock, size); // bitcopy first
++        _Block_move_pointers(result, aBlock);
+         // reset refcount
+         // if we copy a malloc block to a GC block then we need to clear NEEDS_FREE.
+         flags &= ~(BLOCK_NEEDS_FREE|BLOCK_REFCOUNT_MASK|BLOCK_DEALLOCATING);   // XXX not needed
+@@ -396,10 +405,10 @@ static void *_Block_copy_internal(const void *arg, const bool wantsOne) {
+         result->flags = flags;
+         _Block_call_copy_helper(result, aBlock);
+         if (hasCTOR) {
+-            result->isa = _NSConcreteFinalizingBlock;
++            BLOCK_SET_ISA(&result->isa, _NSConcreteFinalizingBlock);
+         }
+         else {
+-            result->isa = _NSConcreteAutoBlock;
++            BLOCK_SET_ISA(&result->isa, _NSConcreteAutoBlock);
+         }
+         return result;
+     }
+@@ -439,8 +448,8 @@ static void _Block_byref_assign_copy(void *dest, const void *arg, const int flag
+             // If more than one field shows up in a byref block this is wrong XXX
+             struct Block_byref_2 *src2 = (struct Block_byref_2 *)(src+1);
+             struct Block_byref_2 *copy2 = (struct Block_byref_2 *)(copy+1);
+-            copy2->byref_keep = src2->byref_keep;
+-            copy2->byref_destroy = src2->byref_destroy;
++            BLOCK_MOVE_FUNCTION(&copy2->byref_keep, &src2->byref_keep);
++            BLOCK_MOVE_FUNCTION(&copy2->byref_destroy, &src2->byref_destroy);
+ 
+             if (src->flags & BLOCK_BYREF_LAYOUT_EXTENDED) {
+                 struct Block_byref_3 *src3 = (struct Block_byref_3 *)(src2+1);
+@@ -448,7 +457,7 @@ static void _Block_byref_assign_copy(void *dest, const void *arg, const int flag
+                 copy3->layout = src3->layout;
+             }
+ 
+-            (*src2->byref_keep)(copy, src);
++            BLOCK_CALLABLE(&src2->byref_keep)(copy, src);
+         }
+         else {
+             // just bits.  Blast 'em using _Block_memmove in case they're __strong
+@@ -481,7 +490,7 @@ static void _Block_byref_release(const void *arg) {
+     if (latching_decr_int_should_deallocate(&byref->flags)) {
+         if (byref->flags & BLOCK_BYREF_HAS_COPY_DISPOSE) {
+             struct Block_byref_2 *byref2 = (struct Block_byref_2 *)(byref+1);
+-            (*byref2->byref_destroy)(byref);
++            BLOCK_CALLABLE(&byref2->byref_destroy)(byref);
+         }
+         _Block_deallocator((struct Block_layout *)byref);
+     }
+@@ -572,7 +581,7 @@ void *_Block_copy_collectable(const void *aBlock) {
+ // SPI
+ BLOCK_EXPORT
+ size_t Block_size(void *aBlock) {
+-    return ((struct Block_layout *)aBlock)->descriptor->size;
++    return _Block_descriptor_1(aBlock)->size;
+ }
+ 
+ BLOCK_EXPORT

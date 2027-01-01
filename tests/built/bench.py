@@ -258,6 +258,8 @@ class Bench:
 
 # The tests that have one of the system's services in them: its objects, its first file, and where its headers are.
 SERVICES = {"notifications": ("notifyd", "notifyd_notifyd.c", "src/Libnotify", "src/Libnotify/notifyd")}
+# The tests that take a source of the system, and what they ask of the compiler for each processor.
+WITH_SOURCES = {"signed_blocks": {"arm64": ("-mcpu=apple-a12", "-Xclang", "-fptrauth-intrinsics"), "x86_64": ()}}
 
 
 def compiled(processor, source, folder, *flags):
@@ -276,6 +278,8 @@ def compiled(processor, source, folder, *flags):
                      made / "libcrash_info.a"]
         flags = (*flags, "-I", WORK, f"--embed-dir={WORK}", *(flag for place in places for flag in ("-I", WORK / place)),
                  "-I", made / "made/notify")
+    if source.stem in WITH_SOURCES:
+        flags = (*flags, "-I", WORK, *WITH_SOURCES[source.stem][processor])
     if source.suffix == ".cpp":
         flags = (*flags, "-stdlib++-isystem", sdk / "usr/include/c++/v1")
         libraries.append(root / "usr/lib/libc++.1.dylib")

@@ -20,11 +20,7 @@ APPLE = "@APPLE_LICENSE_HEADER_START@"
 # Where a licence was to be filled in and never was.
 EMPTY = "@APPLE_LLVM_LICENSE_HEADER@"
 # Sources known to name no licence, and what whoever is given the files is told instead.
-OPEN = {
-    "libclosure": "The files of this source say where a licence was to be filled in, and none was."
-                  " Until it is settled which licence they have, what is made from them"
-                  " (libsystem_blocks) is not to be handed on.\n",
-}
+OPEN = {}
 
 
 def plain(comment):

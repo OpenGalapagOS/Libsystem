@@ -62,7 +62,7 @@ LIBC_FLAT = {
 
 # One file each, from the top of a project.
 PROJECTS = {
-    "libclosure": "Block.h Block_private.h",
+    "swift-corelibs-libdispatch/src/BlocksRuntime": "Block.h Block_private.h",
     "copyfile": "copyfile.h copyfile_private.h xattr_flags.h xattr_properties.h",
     "removefile": "removefile.h checkint.h",
     "Libnotify": "notify.h notify_keys.h notify_private.h",

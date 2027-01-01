@@ -532,11 +532,12 @@ class Libraries:
             -fvisibility=hidden""".split() + PRIVATE)
         self.member("system_collections", collections, version=self.pins["Libc_version"])
 
+        root = self.src / "swift-corelibs-libdispatch/src/BlocksRuntime"
         blocks = self.b.compile(
-            "system_blocks", self.units("libclosure/Blocks.xcodeproj", "Blocks-dynamic"),
-            ["-Os", "-DHAVE_OBJC=0", "-DHAVE_UNWIND=1", "-fexceptions",
-             *includes(self.src / "libclosure", "."), *PRIVATE])
-        self.member("system_blocks", blocks, version=self.pins["libclosure_version"])
+            "system_blocks", [Unit(root / f"{name}.c", []) for name in ("runtime", "data")],
+            ["-Os", "-std=gnu17", "-DHAVE_OBJC=0", "-fexceptions", *PRIVATE])
+        # The version is that of the libclosure whose calls it has, which is what programs know.
+        self.member("system_blocks", blocks, version="96")
 
         macho_objects = self.b.compile(
             "macho", self.units("cctools/cctools.xcodeproj", "macho dynamic"),

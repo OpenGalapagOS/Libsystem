@@ -68,7 +68,8 @@ others: `out/summary.txt` in each processor's folder names every file that did n
 | `libsystem_kernel` | `libsyscall` of XNU, with the calls' stubs made from the kernel's own list |
 | `libsystem_platform`, `libsystem_pthread`, `libsystem_malloc` | the projects of the same name |
 | `libsystem_c`, `libsystem_darwin`, `libsystem_collections` | Libc |
-| `libsystem_info`, `libcopyfile`, `libremovefile`, `libmacho`, `libsystem_blocks`, `libdispatch` | Libinfo, copyfile, removefile, cctools, libclosure, libdispatch |
+| `libsystem_info`, `libcopyfile`, `libremovefile`, `libmacho`, `libdispatch` | Libinfo, copyfile, removefile, cctools, libdispatch |
+| `libsystem_blocks` | the runtime of blocks of swift-corelibs-libdispatch, with the signing of pointers that arm64e needs added |
 | `libobjc` | objc4 |
 | `libc++`, `libc++abi`, `libunwind`, `libcompiler_rt` | LLVM |
 | `libsystem_m` | openlibm, with macOS's own forms of `fenv.h` and the classification functions from `lib/`. Of Apple's Libm only four headers are used: most of its files for Intel name no licence |
@@ -109,9 +110,8 @@ against `develop`, with one logical change per commit and a test for every behav
 ## License
 
 [Apache-2.0](LICENSE) for what is written here. Each patch has the licence of the file it changes,
-which is the [Apple Public Source License 2.0](patches/APPLE_LICENSE) for all of today's. The fetched sources keep their own.
-libclosure's files name none, so what is made from it (`libsystem_blocks`) is not to be handed on
-until that is settled.
+which is the [Apple Public Source License 2.0](patches/APPLE_LICENSE) for all but those of the runtime of blocks,
+which have the Apache License 2.0 with the Runtime Library Exception. The fetched sources keep their own.
 
 ## Trademarks
 
