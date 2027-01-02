@@ -388,6 +388,13 @@ class Headers:
         for folder, names in PROJECTS.items():
             self.flat(folder, words(names))
         self.tree("libresolv/arpa", "arpa")
+        common, local = self.src / "CommonCrypto/include", self.sdk / "usr/local/include"
+        for path in [*common.glob("*.h"), common / "module.modulemap"]:
+            self.copy(path, self.include / "CommonCrypto" / path.name)
+        for path in (common / "Private").glob("*.h"):
+            self.copy(path, local / "CommonCrypto" / path.name)
+            if path.stem in ("CommonBaseXX", "CommonCRC", "CommonNumerics"):
+                self.copy(path, local / "CommonNumerics" / path.name)
         for folder in sorted((self.src / "Libinfo").glob("*.subproj")):
             for path in folder.glob("*.h"):
                 self.copy(path, self.include / path.name)

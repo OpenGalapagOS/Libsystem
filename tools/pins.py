@@ -8,9 +8,9 @@ import tomllib
 
 # The sources of this repository's libraries, by their names in versions.toml. The two at the end
 # are for the build alone.
-SOURCES = """xnu dyld Libc libpthread libmalloc Libsystem objc4 swift-corelibs-libdispatch libdispatch
-    libplatform Libinfo Libnotify copyfile removefile libutil architecture Librpcsvc libresolv cctools Libm
-    CarbonHeaders llvm openlibm openssl mig AvailabilityVersions""".split()
+SOURCES = """xnu dyld Libc libpthread libmalloc Libsystem CommonCrypto objc4 swift-corelibs-libdispatch
+    libdispatch libplatform Libinfo Libnotify copyfile removefile libutil architecture Librpcsvc libresolv
+    cctools Libm CarbonHeaders llvm openlibm openssl mig AvailabilityVersions""".split()
 
 
 def settings(path):

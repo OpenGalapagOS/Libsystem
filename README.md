@@ -88,9 +88,10 @@ reason.
 - **ARM:** the files are arm64, and macOS's own are arm64e, whose pointers are signed. They ask for ARMv8.2,
   so that they also run on ARM processors that are not Apple's. The type `fenv_t` is the one LLVM's
   libc uses on macOS: Apple's published Libm has none for 64-bit ARM.
-- **Cryptography:** `libcorecrypto` has the digests SHA-1 and SHA-2 and random numbers, which is what
-  libSystem and dyld call. The digests are OpenSSL's code in C, without the processor's own
-  instructions. The ciphers and `CommonCrypto` are not there yet.
+- **Cryptography:** `libcommonCrypto` is Apple's published code. Apple's library under it may not be handed
+  on, so `libcorecrypto` is written here over OpenSSL's code in C, with the processor's own instructions
+  for AES alone. It has no elliptic curves yet, and a program that calls those of `CommonCrypto` is
+  refused when it is loaded.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** the base is built with `launchd` and with `notifyd`, which carries the notifications of
