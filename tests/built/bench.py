@@ -16,6 +16,7 @@ import dataclasses
 import os
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -73,6 +74,13 @@ class Image:
 
     def write(self, address, *what):
         struct.pack_into(*what[:1], self.memory, address - self.base, *what[1:])
+
+
+def link_or_copy(source, target):
+    try:
+        os.link(source, target)
+    except OSError:  # on another disk
+        shutil.copy(source, target)
 
 
 class Bench:
@@ -196,7 +204,8 @@ class Bench:
         return [*runner, str(program)]
 
     def files(self):
-        """The folder that is `/` to the test: empty but for the times of the world, where macOS has them."""
+        """The folder that is `/` to the test: empty but for the times of the world, where macOS has them, and for
+        the fonts, where a repository that builds on this one has put some into the system."""
         folder = self.folder / "files"
         zones = folder / "private/var/db/timezone"
         if not folder.exists():
@@ -205,6 +214,10 @@ class Bench:
             (folder / "private/tmp").mkdir()
             for name in ("tmp", "var"):
                 (folder / name).symlink_to(f"private/{name}")
+            fonts = "System/Library/Fonts"
+            if (self.root / fonts).is_dir():
+                # The same files, and no link to the folder: a program sees where a link leads.
+                shutil.copytree(self.root / fonts, folder / fonts, copy_function=link_or_copy)
         return folder
 
     def run(self):
