@@ -16,6 +16,7 @@ import dataclasses
 import os
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -73,6 +74,13 @@ class Image:
 
     def write(self, address, *what):
         struct.pack_into(*what[:1], self.memory, address - self.base, *what[1:])
+
+
+def link_or_copy(source, target):
+    try:
+        os.link(source, target)
+    except OSError:  # on another disk
+        shutil.copy(source, target)
 
 
 class Bench:
@@ -208,8 +216,8 @@ class Bench:
                 (folder / name).symlink_to(f"private/{name}")
             fonts = "System/Library/Fonts"
             if (self.root / fonts).is_dir():
-                (folder / fonts).parent.mkdir(parents=True)
-                (folder / fonts).symlink_to((self.root / fonts).resolve())
+                # The same files, and no link to the folder: a program sees where a link leads.
+                shutil.copytree(self.root / fonts, folder / fonts, copy_function=link_or_copy)
         return folder
 
     def run(self):
