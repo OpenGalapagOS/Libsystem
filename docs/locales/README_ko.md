@@ -56,7 +56,7 @@ flex, m4, unifdef, perl, awk, patch, rpcgen이 필요합니다. `check` 에는 A
   없습니다.
 - **암호:** `libcommonCrypto`는 Apple이 공개한 코드입니다. 그 아래의 Apple 라이브러리는 나누어 줄 수
   없어서, `libcorecrypto`를 C로 쓴 OpenSSL의 코드 위에 새로 썼습니다. 프로세서의 명령은 AES에만 씁니다.
-  타원 곡선은 아직 없고, `CommonCrypto`의 타원 곡선을 부르는 프로그램은 불러올 때 거절됩니다.
+  두 기기가 함께 만드는 열쇠(`CCCKG…`)는 오류로 거절합니다. 둘이 주고받는 내용이 공개되어 있지 않습니다.
 - **난수:** `arc4random(3)` 이 매번 커널에 묻습니다. macOS는 프로세스 안에 생성기를 둡니다.
 - **서비스:** `launchd` 와, `notify(3)` 의 알림을 나르는 `notifyd`, 내용이 있는 알림을 나르는 `distnoted`, 프로그램의 설정을 맡는 `cfprefsd`,
   `os_log(3)` 와 `syslog(3)` 의 기록을 적는 `logd`, 복사한 것을 맡는 `pboard` 는 바탕과 함께 지어집니다.

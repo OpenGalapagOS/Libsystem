@@ -90,8 +90,8 @@ reason.
   libc uses on macOS: Apple's published Libm has none for 64-bit ARM.
 - **Cryptography:** `libcommonCrypto` is Apple's published code. Apple's library under it may not be handed
   on, so `libcorecrypto` is written here over OpenSSL's code in C, with the processor's own instructions
-  for AES alone. It has no elliptic curves yet, and a program that calls those of `CommonCrypto` is
-  refused when it is loaded.
+  for AES alone. The keys two devices make together (`CCCKG…`) are refused with an error: what the two send
+  each other is not published.
 - **Random numbers:** `arc4random(3)` asks the kernel each time, where macOS keeps a generator in the
   process.
 - **Services:** the base is built with `launchd` and with `notifyd`, which carries the notifications of

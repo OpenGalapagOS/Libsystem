@@ -713,6 +713,7 @@ class Libraries:
         return [
             self.own("bignum.c", "-std=gnu17", *inside), self.own("rsa.c", "-std=gnu17", *inside),
             self.own("dh.c", "-std=gnu17", *inside), self.own("ec.c", "-std=gnu17", *inside),
+            self.own("h2c.c", "-std=gnu17", *inside),
             *(Unit(root / f"crypto/bn/bn_{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in """add asm conv ctx div exp gcd intern kron lib mod mont mul nist prime rand recp
               shift sqr sqrt word""".split()),
@@ -723,18 +724,12 @@ class Libraries:
     def common_crypto(self):
         """libcommonCrypto: the interface programs call, Apple's own, over this repository's libcorecrypto."""
         root = self.src / "CommonCrypto"
-        # libcorecrypto has no elliptic curves yet, which these two files are about: a program that calls them
-        # is told when it is loaded.
-        curves, named = ("CommonECCryptor.c", "CommonCollabKeyGen.c"), ("_CCEC", "_CCCKG", "_CCBlinding")
         units = [Unit(path, []) for folder in ("lib", "libcn") for path in sorted((root / folder).glob("*.c"))
-                 if path.name not in ("dummy.c", *curves)]
-        exported = self.made / "commonCrypto.txt"
-        exported.write_text("".join(f"{name}\n" for name in (root / "exports.exp-in").read_text().split()
-                                    if not name.startswith(named)))
+                 if path.name != "dummy.c"]
         objects = self.b.compile("commonCrypto", units, [
             "-Os", "-std=gnu17", "-fblocks", "-fno-common", "-DNDEBUG", *includes(root, "lib libcn"), *PRIVATE])
         # Its version is a number that the file has no room for, and Apple's linker writes the largest then.
-        self.member("commonCrypto", objects, f"-Wl,-exported_symbols_list,{exported}", version="65535")
+        self.member("commonCrypto", objects, f"-Wl,-exported_symbols_list,{root / 'exports.exp-in'}", version="65535")
 
     def xpc(self):
         """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""

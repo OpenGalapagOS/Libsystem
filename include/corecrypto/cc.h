@@ -20,6 +20,8 @@
 #define CCERR_OK 0
 #define CCERR_VALID_SIGNATURE 0
 #define CCERR_PARAMETER (-1)
+#define CCERR_CALL_SEQUENCE (-2)
+#define CCERR_INTEGRITY (-3)
 #define CCERR_INVALID_SIGNATURE (-4)
 
 #define CC_BITLEN_TO_BYTELEN(bits) (((bits) + 7) / 8)

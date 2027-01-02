@@ -75,6 +75,12 @@ static inline void ccec_ctx_init(ccec_const_cp_t cp, ccec_pub_ctx_t key)
 	key->cp = cp;
 }
 
+/* Room for a key on the stack, and clearing it. */
+#define ccec_pub_ctx_decl_cp(curve, name) struct ccec_pub_ctx name[1]
+#define ccec_full_ctx_decl_cp(curve, name) struct ccec_full_ctx name[1]
+#define ccec_pub_ctx_clear_cp(curve, name) cc_clear(sizeof(struct ccec_pub_ctx), (name))
+#define ccec_full_ctx_clear_cp(curve, name) cc_clear(sizeof(struct ccec_full_ctx), (name))
+
 static inline ccec_const_cp_t ccec_ctx_cp(ccec_pub_ctx_t key)
 {
 	return key ? key->cp : NULL;
@@ -117,6 +123,10 @@ int ccec_get_fullkey_components(ccec_full_ctx_t key, size_t *nbits,
 
 /* X9.63 import/export. */
 size_t ccec_x963_export_size(int fullkey, ccec_pub_ctx_t key);
+static inline size_t ccec_x963_export_size_cp(int fullkey, ccec_const_cp_t cp)
+{
+	return 1 + (fullkey ? 3 : 2) * cp->nbytes;
+}
 void ccec_x963_export(int fullkey, void *out, ccec_full_ctx_t key);
 size_t ccec_x963_import_pub_size(size_t in_len);
 int ccec_x963_import_pub(ccec_const_cp_t cp, size_t in_len, const uint8_t *in,

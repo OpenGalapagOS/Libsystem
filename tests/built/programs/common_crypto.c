@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// What programs call of CommonCrypto, by its public headers alone. tests/sourced/common_*_test.py have more of it.
+// What programs call of CommonCrypto, by its public headers, and what Apple's own libraries call of it for
+// curves. tests/sourced/common_*_test.py have more of it.
 #include <bench.h>
+#include <CommonCrypto/CommonCollabKeyGen.h>
 #include <CommonCrypto/CommonCrypto.h>
+#include <CommonCrypto/CommonDigestSPI.h>
+#include <CommonCrypto/CommonECCryptor.h>
 #include <CommonCrypto/CommonRandom.h>
 #include <string.h>
 
@@ -11,6 +15,29 @@ static int is(const void *bytes, size_t count, const char *wanted)
 
 	for (size_t at = 0; at < count; at++) snprintf(text + 2 * at, 3, "%02x", ((const unsigned char *)bytes)[at]);
 	return !strcmp(text, wanted);
+}
+
+static void curve(size_t bits)
+{
+	CCECCryptorRef public = NULL, private = NULL, other = NULL, mine = NULL;
+	unsigned char signature[160], first[66], second[66];
+	size_t count = sizeof(signature), first_count = sizeof(first), second_count = sizeof(second);
+	uint32_t valid = 0;
+
+	CHECK(!CCECCryptorGeneratePair(bits, &public, &private) && !CCECCryptorGeneratePair(bits, &other, &mine));
+	CHECK(!CCECCryptorSignHash(private, "a hash of twenty one.", 20, signature, &count));
+	CHECK(!CCECCryptorVerifyHash(public, "a hash of twenty one.", 20, signature, count, &valid) && valid);
+	CCECCryptorVerifyHash(public, "another hash of twenty", 20, signature, count, &valid);
+	CHECK(!valid);
+	CCECCryptorVerifyHash(other, "a hash of twenty one.", 20, signature, count, &valid);
+	CHECK(!valid);
+	CHECK(!CCECCryptorComputeSharedSecret(private, other, first, &first_count));
+	CHECK(!CCECCryptorComputeSharedSecret(mine, public, second, &second_count));
+	CHECK(first_count == (bits + 7) / 8 && second_count == first_count && !memcmp(first, second, first_count));
+	CCECCryptorRelease(public);
+	CCECCryptorRelease(private);
+	CCECCryptorRelease(other);
+	CCECCryptorRelease(mine);
 }
 
 int bench_main(void)
@@ -65,5 +92,23 @@ int bench_main(void)
 
 	CHECK(!CCRandomGenerateBytes(key, sizeof(key)) && !CCRandomGenerateBytes(other, sizeof(other)));
 	CHECK(memcmp(key, other, sizeof(key)) != 0);
+
+	curve(256);
+	curve(384);
+	curve(521);
+	// RFC 9380, J.1.1, the second.
+	static const char suite[] = "QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_";
+	CCECCryptorRef point = CCECCryptorH2C(CCH2C_P256_SHA256, sizeof(suite) - 1, suite, 3, "abc");
+	size_t bits = 0, x = 32, y = 32, none = 0;
+	CHECK(point != NULL && !CCECCryptorGetKeyComponents(point, &bits, out, &x, back, &y, NULL, &none));
+	CHECK(is(out, 32, "0bb8b87485551aa43ed54f009230450b492fead5f1cc91658775dac4a3388a0f"));
+	CHECK(is(back, 32, "5c41b3d0731a27a7b14bc0bf0ccded2d8751f83493404c84a88e71ffd424212e"));
+	CCECCryptorRelease(point);
+
+	// The keys two sides make together are not there, and say so.
+	CCCollabKeyGenContributorRef side = NULL;
+	CHECK(!CCCKGContributorCreate(224, kCCDigestSHA256, &side));
+	CHECK(CCCKGContributorCommit(side, out, sizeof(out)) == kCCUnspecifiedError);
+	CCCKGContributorDestroy(side);
 	return bench_wrong;
 }

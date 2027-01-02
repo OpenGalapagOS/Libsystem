@@ -12,7 +12,6 @@ Verifies:
 """
 
 import os
-import re
 import pathlib
 import subprocess
 import sys
@@ -185,12 +184,9 @@ class H2CTest(unittest.TestCase):
     def test_h2c_rfc9380(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)
-            support_c = tmp / "ossl_support.c"
-            sup_txt = ec_test.OSSL_SUPPORT_C
-            sup_txt = sup_txt.replace("void OPENSSL_cleanse(", "void __unused_OPENSSL_cleanse(")
-            sup_txt = "\n".join(ln for ln in sup_txt.splitlines() if "cch2c_p" not in ln)
-            sup_txt = re.sub(r"int cch2c\([^)]*\)\s*\{[^}]*\}\n?", "", sup_txt)
-            support_c.write_text(sup_txt)
+            support_c = tmp / "support.c"
+            # The random numbers of that test, without what stands in for this file there.
+            support_c.write_text(ec_test.SUPPORT_C.split("/* H2C stubs")[0])
             main_c = tmp / "main.c"
             main_c.write_text(MAIN_C)
 
@@ -200,17 +196,6 @@ class H2CTest(unittest.TestCase):
                 f"-I{OPENSSL / 'include'}",
                 f"-I{OPENSSL / 'crypto/include'}",
             ]
-            ossl_defs = [
-                "-DOPENSSL_NO_ASM",
-                "-DOPENSSL_NO_EC2M",
-                "-DOPENSSL_NO_SM2",
-                "-DOPENSSL_NO_DEPRECATED_3_0",
-                "-DOPENSSL_NO_STDIO",
-                "-DOPENSSL_NO_ERR",
-                "-DOPENSSL_NO_FILENAMES",
-                "-DOPENSSL_NO_ENGINE",
-            ]
-
             objs = []
             for sub, files in [("bn", ec_test.BN_FILES), ("ec", ec_test.EC_FILES), ("sha", ["sha1dgst.c", "sha256.c", "sha512.c"])]:
                 for fname in files:
@@ -218,7 +203,7 @@ class H2CTest(unittest.TestCase):
                     obj = tmp / f"{sub}_{fname}.o"
                     res = subprocess.run(
                         ["cc", "-O2", "-fstack-protector-strong", "-H", "-c", str(src), "-o", str(obj),
-                         *ossl_inc, *ossl_defs, "-Wno-unused-parameter"],
+                         *ossl_inc, "-ffunction-sections", "-fdata-sections", "-Wno-unused-parameter"],
                         capture_output=True, text=True,
                     )
                     self.assertEqual(res.returncode, 0, f"failed {sub}/{fname}:\n{res.stderr}")
@@ -235,15 +220,18 @@ class H2CTest(unittest.TestCase):
                     f"-I{HERE / 'lib'}",
                     f"-I{HERE / 'lib/openssl'}",
                     f"-I{OPENSSL / 'include'}",
+                    f"-I{OPENSSL}",
+                    f"-I{OPENSSL / 'crypto/ec'}",
+                    f"-I{OPENSSL / 'crypto/bn'}",
                     "-Wno-unused-parameter",
                     str(HERE / "lib/h2c.c"),
                     str(HERE / "lib/ec.c"),
                     str(HERE / "lib/digest.c"),
-                    str(HERE / "lib/clear.c"),
+                    *(str(HERE / f"lib/{name}.c") for name in ("clear", "bignum", "rsa")),
                     str(support_c),
                     str(main_c),
                     *objs,
-                    "-o", str(bin_path),
+                    "-Wl,--gc-sections", "-o", str(bin_path),
                 ],
                 capture_output=True, text=True,
             )

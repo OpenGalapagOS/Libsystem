@@ -150,14 +150,14 @@ static int map_to_curve_sswu(const EC_GROUP *group, const BIGNUM *p,
     const BIGNUM *u, EC_POINT *out, BN_CTX *ctx)
 {
 	BIGNUM *tv1 = BN_new(), *tv2 = BN_new(), *tv3 = BN_new();
-	BIGNUM *tv4 = BN_new(), *tv5 = BN_new(), *tv6 = BN_new();
+	BIGNUM *tv4 = BN_new(), *tv5 = BN_new();
 	BIGNUM *x = BN_new(), *y = BN_new(), *y2 = BN_new();
 	BIGNUM *x1 = BN_new(), *gx1 = BN_new(), *gx2 = BN_new();
-	BIGNUM *c1 = BN_new(), *c2 = BN_new(), *t = BN_new();
+	BIGNUM *c1 = BN_new(), *t = BN_new();
 	int rc = -1;
 
-	if (!tv1 || !tv2 || !tv3 || !tv4 || !tv5 || !tv6 ||
-	    !x || !y || !y2 || !x1 || !gx1 || !gx2 || !c1 || !c2 || !t)
+	if (!tv1 || !tv2 || !tv3 || !tv4 || !tv5 ||
+	    !x || !y || !y2 || !x1 || !gx1 || !gx2 || !c1 || !t)
 		goto out;
 
 	/* 1. tv1 = Z * u^2 */
@@ -179,23 +179,6 @@ static int map_to_curve_sswu(const EC_GROUP *group, const BIGNUM *p,
 	}
 	/* 7. tv4 = A * tv4 */
 	if (!BN_mod_mul(tv4, A, tv4, p, ctx)) goto out;
-	/* 8. gx1 = tv3^2 */
-	if (!BN_mod_sqr(gx1, tv3, p, ctx)) goto out;
-	/* 9. tv2 = tv4^2 */
-	if (!BN_mod_sqr(tv2, tv4, p, ctx)) goto out;
-	/* 10. tv6 = A * tv2 */
-	if (!BN_mod_mul(tv6, A, tv2, p, ctx)) goto out;
-	/* 11. gx1 = gx1 + tv6 */
-	if (!BN_mod_add(gx1, gx1, tv6, p, ctx)) goto out;
-	/* 12. gx1 = gx1 * tv3 */
-	if (!BN_mod_mul(gx1, gx1, tv3, p, ctx)) goto out;
-	/* 13. tv2 = tv2 * tv4 */
-	if (!BN_mod_mul(tv2, tv2, tv4, p, ctx)) goto out;
-	/* 14. tv6 = B * tv2 */
-	if (!BN_mod_mul(tv6, B, tv2, p, ctx)) goto out;
-	/* 15. gx1 = gx1 + tv6 */
-	if (!BN_mod_add(gx1, gx1, tv6, p, ctx)) goto out;
-
 	/* Standard SSWU branch using x1 = tv3 / tv4 and x2 = tv1 * x1 (valid since tv4 != 0). */
 	if (!BN_mod_inverse(tv5, tv4, p, ctx)) goto out;
 	if (!BN_mod_mul(x1, tv3, tv5, p, ctx)) goto out;
@@ -233,10 +216,10 @@ static int map_to_curve_sswu(const EC_GROUP *group, const BIGNUM *p,
 	rc = 0;
 
 out:
-	BN_free(t); BN_free(c2); BN_free(c1);
+	BN_free(t); BN_free(c1);
 	BN_free(gx2); BN_free(gx1); BN_free(x1);
 	BN_free(y2); BN_free(y); BN_free(x);
-	BN_free(tv6); BN_free(tv5); BN_free(tv4);
+	BN_free(tv5); BN_free(tv4);
 	BN_free(tv3); BN_free(tv2); BN_free(tv1);
 	return rc;
 }
