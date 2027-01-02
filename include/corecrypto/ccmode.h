@@ -8,8 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CCERR_OK 0
-#define CCERR_PARAMETER -1
 #define CCMODE_INVALID_CALL_SEQUENCE -2
 #define CCMODE_INTEGRITY_FAILURE -3
 

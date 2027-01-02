@@ -34,7 +34,6 @@ COMPILED = (".c", ".s", ".S", ".cpp", ".mm", ".m")
 # said here, and nothing that is made calls them: a call would be an undefined name.
 NOT_MADE = {
     "cache": "not published",
-    "commonCrypto": "stands on corecrypto, whose licence does not let it be built",
     "system_dnssd": "mDNSResponder's client; its server is not here",
     "keymgr": "not published",
     "quarantine": "not published",
@@ -707,14 +706,31 @@ class Libraries:
               bf/bf_enc rc4/rc4_skey rc4/rc4_enc""".split())]
 
     def numbers(self):
-        """The big numbers and RSA, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
+        """The big numbers, RSA and Diffie-Hellman, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
         root = self.src / "openssl"
         inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include crypto/bn")]
         return [
             self.own("bignum.c", "-std=gnu17", *inside), self.own("rsa.c", "-std=gnu17", *inside),
+            self.own("dh.c", "-std=gnu17", *inside),
             *(Unit(root / f"crypto/bn/bn_{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
               for name in """add asm conv ctx div exp gcd intern lib mod mont mul prime rand recp shift sqr
               word""".split())]
+
+    def common_crypto(self):
+        """libcommonCrypto: the interface programs call, Apple's own, over this repository's libcorecrypto."""
+        root = self.src / "CommonCrypto"
+        # libcorecrypto has no elliptic curves yet, which these two files are about: a program that calls them
+        # is told when it is loaded.
+        curves, named = ("CommonECCryptor.c", "CommonCollabKeyGen.c"), ("_CCEC", "_CCCKG", "_CCBlinding")
+        units = [Unit(path, []) for folder in ("lib", "libcn") for path in sorted((root / folder).glob("*.c"))
+                 if path.name not in ("dummy.c", *curves)]
+        exported = self.made / "commonCrypto.txt"
+        exported.write_text("".join(f"{name}\n" for name in (root / "exports.exp-in").read_text().split()
+                                    if not name.startswith(named)))
+        objects = self.b.compile("commonCrypto", units, [
+            "-Os", "-std=gnu17", "-fblocks", "-fno-common", "-DNDEBUG", *includes(root, "lib libcn"), *PRIVATE])
+        # Its version is a number that the file has no room for, and Apple's linker writes the largest then.
+        self.member("commonCrypto", objects, f"-Wl,-exported_symbols_list,{exported}", version="65535")
 
     def xpc(self):
         """libxpc, of launchd's repository. Its values are objects of libdispatch's class."""
@@ -1024,7 +1040,8 @@ class Libraries:
         for step in (self.crash_info, self.compiler_rt, self.unwind, self.cxxabi, self.cxx,
                      self.system_kernel, self.system_platform, self.system_pthread,
                      self.system_malloc, self.system_c, self.system_darwin, self.small_ones,
-                     self.system_info, self.dispatch, self.xpc, self.system_m, self.system_notify, self.services, self.dyld,
+                     self.system_info, self.dispatch, self.xpc, self.system_m, self.system_notify, self.services,
+                     self.common_crypto, self.dyld,
                      self.objc, self.umbrella, self.above):
             # One library whose sources are not as expected does not hide what the others say.
             self.generate("build", step.__name__, step)
