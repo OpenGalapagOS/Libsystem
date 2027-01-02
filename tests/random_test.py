@@ -105,7 +105,11 @@ class Random(unittest.TestCase):
         self.assertEqual(self.uniform(2**32, 3 << 32 | 9), (9, 1))
         self.assertEqual(self.uniform(2**64 - 1, 0, 2**64 - 1), (0, 2))
         self.assertEqual(self.uniform(1), (0, 0))
-        self.assertEqual(self.uniform(0), (0, 0))
+        # A bound of 0 is refused, as CommonCrypto's own test asks, and gives 0.
+        self.setUp()
+        out = ctypes.c_uint64(77)
+        self.assertNotEqual(self.lib.ccrng_uniform(None, ctypes.c_uint64(0), ctypes.byref(out)), 0)
+        self.assertEqual((out.value, self.number("calls")), (0, 0))
 
     def test_o_fr7_no_number_is_made_up_when_the_kernel_has_none(self):
         done = subprocess.run(["python3", "-c", "import ctypes, sys\nctypes.CDLL(sys.argv[1]).refused()",

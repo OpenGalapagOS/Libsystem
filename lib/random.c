@@ -45,14 +45,18 @@ int ccrng_generate(struct ccrng_state *rng, size_t size, void *out)
 	return 0;
 }
 
-// A number below the bound, each as likely as the others. A bound of 0 has no such number: *out is
-// 0 then, as it is of the BSDs' arc4random_uniform(3).
+// A number below the bound, each as likely as the others. A bound of 0 has no such number, and
+// CommonCrypto's own test asks that it be refused: *out is 0 then, as it is of the BSDs'
+// arc4random_uniform(3), whose callers do not look at what this returns.
 int ccrng_uniform(struct ccrng_state *rng, uint64_t bound, uint64_t *out)
 {
 	uint64_t number, uneven;
 
 	*out = 0;
-	if (bound < 2) {
+	if (bound == 0) {
+		return -1;
+	}
+	if (bound == 1) {
 		return 0;
 	}
 	// 2^64 is seldom a multiple of the bound. The first 2^64 % bound numbers are the ones too many.
