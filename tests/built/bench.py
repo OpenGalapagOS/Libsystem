@@ -196,7 +196,8 @@ class Bench:
         return [*runner, str(program)]
 
     def files(self):
-        """The folder that is `/` to the test: empty but for the times of the world, where macOS has them."""
+        """The folder that is `/` to the test: empty but for the times of the world, where macOS has them, and for
+        the fonts, where a repository that builds on this one has put some into the system."""
         folder = self.folder / "files"
         zones = folder / "private/var/db/timezone"
         if not folder.exists():
@@ -205,6 +206,10 @@ class Bench:
             (folder / "private/tmp").mkdir()
             for name in ("tmp", "var"):
                 (folder / name).symlink_to(f"private/{name}")
+            fonts = "System/Library/Fonts"
+            if (self.root / fonts).is_dir():
+                (folder / fonts).parent.mkdir(parents=True)
+                (folder / fonts).symlink_to((self.root / fonts).resolve())
         return folder
 
     def run(self):
