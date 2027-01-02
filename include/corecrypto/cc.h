@@ -4,9 +4,11 @@
  * The names CommonCrypto-600035's lib/CommonDigest.c calls of Apple's cryptography library, read
  * off that file and not off that library's own headers, which were not opened.
  */
+/* CommonDigest.c, CommonHMAC.c and others count on these being here. */
+#include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h> /* CommonHMAC.c and others count on it */
+#include <string.h>
 
 #define CC_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define CC_MAX(a, b) ((a) > (b) ? (a) : (b))
