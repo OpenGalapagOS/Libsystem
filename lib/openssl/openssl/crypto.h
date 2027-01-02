@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #pragma once
-/* Minimal hidden declarations for OpenSSL's crypto/bn and symmetric cipher files. */
+/* Minimal hidden declarations for OpenSSL's crypto/bn, crypto/ec, and symmetric cipher files. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -61,9 +61,15 @@ static inline int CRYPTO_THREAD_read_lock(CRYPTO_RWLOCK *lock) { (void)lock; ret
 static inline int CRYPTO_THREAD_write_lock(CRYPTO_RWLOCK *lock) { (void)lock; return 1; }
 static inline int CRYPTO_THREAD_unlock(CRYPTO_RWLOCK *lock) { (void)lock; return 1; }
 
+#ifndef OPENSSL_FILE
 #define OPENSSL_FILE __FILE__
+#endif
+#ifndef OPENSSL_LINE
 #define OPENSSL_LINE __LINE__
+#endif
+#ifndef OPENSSL_FUNC
 #define OPENSSL_FUNC __func__
+#endif
 
 #ifndef OPENSSL_MALLOC_FAILURES
 #define OPENSSL_MALLOC_FAILURES
@@ -76,3 +82,50 @@ typedef struct crypto_ex_data_st {
 	void *sk;
 } CRYPTO_EX_DATA;
 #endif
+
+#define CRYPTO_EX_INDEX_EC_KEY 8
+
+static inline int CRYPTO_new_ex_data(int class_index, void *obj, CRYPTO_EX_DATA *ad)
+{
+	(void)class_index;
+	(void)obj;
+	if (ad) {
+		ad->ctx = NULL;
+		ad->sk = NULL;
+	}
+	return 1;
+}
+
+static inline void CRYPTO_free_ex_data(int class_index, void *obj, CRYPTO_EX_DATA *ad)
+{
+	(void)class_index;
+	(void)obj;
+	if (ad) {
+		ad->ctx = NULL;
+		ad->sk = NULL;
+	}
+}
+
+static inline void *CRYPTO_get_ex_data(const CRYPTO_EX_DATA *ad, int idx)
+{
+	(void)ad;
+	(void)idx;
+	return NULL;
+}
+
+static inline int CRYPTO_set_ex_data(CRYPTO_EX_DATA *ad, int idx, void *val)
+{
+	(void)ad;
+	(void)idx;
+	(void)val;
+	return 0;
+}
+
+static inline int CRYPTO_dup_ex_data(int class_index, CRYPTO_EX_DATA *to,
+    const CRYPTO_EX_DATA *from)
+{
+	(void)class_index;
+	(void)to;
+	(void)from;
+	return 1;
+}
