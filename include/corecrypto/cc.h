@@ -6,18 +6,21 @@
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h> /* CommonHMAC.c and others count on it */
 
 #define CC_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define CC_MAX(a, b) ((a) > (b) ? (a) : (b))
+#ifndef CC_UNUSED
+#define CC_UNUSED __attribute__((unused))
+#endif
 
-#ifndef CCERR_OK
+/* What a function here answers. Those of the modes are in ccmode.h. */
 #define CCERR_OK 0
-#endif
-#ifndef CCERR_VALID_SIGNATURE
 #define CCERR_VALID_SIGNATURE 0
-#endif
-#ifndef CCERR_INVALID_SIGNATURE
-#define CCERR_INVALID_SIGNATURE -1
-#endif
+#define CCERR_PARAMETER (-1)
+#define CCERR_INVALID_SIGNATURE (-4)
+
+#define CC_BITLEN_TO_BYTELEN(bits) (((bits) + 7) / 8)
 
 /* Writes a word out big-endian, as CommonDigest.c lays a length and a hash into a block. */
 #define CC_STORE32_BE(word, out) \
