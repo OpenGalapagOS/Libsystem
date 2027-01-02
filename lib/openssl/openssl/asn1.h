@@ -70,6 +70,8 @@ typedef struct asn1_string_st ASN1_OCTET_STRING;
 typedef struct asn1_string_st ASN1_INTEGER;
 typedef struct asn1_string_st ASN1_BIT_STRING;
 
+void ASN1_OBJECT_free(ASN1_OBJECT *object);
+
 struct asn1_string_st {
 	int length;
 	int type;

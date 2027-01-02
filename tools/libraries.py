@@ -706,15 +706,19 @@ class Libraries:
               bf/bf_enc rc4/rc4_skey rc4/rc4_enc""".split())]
 
     def numbers(self):
-        """The big numbers, RSA and Diffie-Hellman, over OpenSSL's, which lib/openssl gives the little it asks of the rest of OpenSSL."""
+        """The big numbers and what is made of them (RSA, Diffie-Hellman, curves), over OpenSSL's, which
+        lib/openssl gives the little it asks of the rest of OpenSSL."""
         root = self.src / "openssl"
-        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include crypto/bn")]
+        inside = ["-I", str(self.here / "lib/openssl"), *includes(root, "include . crypto/bn crypto/ec")]
         return [
             self.own("bignum.c", "-std=gnu17", *inside), self.own("rsa.c", "-std=gnu17", *inside),
-            self.own("dh.c", "-std=gnu17", *inside),
+            self.own("dh.c", "-std=gnu17", *inside), self.own("ec.c", "-std=gnu17", *inside),
             *(Unit(root / f"crypto/bn/bn_{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
-              for name in """add asm conv ctx div exp gcd intern lib mod mont mul prime rand recp shift sqr
-              word""".split())]
+              for name in """add asm conv ctx div exp gcd intern kron lib mod mont mul nist prime rand recp
+              shift sqr sqrt word""".split()),
+            *(Unit(root / f"crypto/ec/{name}.c", ["-std=gnu17", "-O2", "-fvisibility=hidden", *inside])
+              for name in """ec_lib ec_curve ec_cvt ec_mult ec_oct ecp_smpl ecp_mont ecp_nist ecp_oct ecp_nistputil
+              ecp_nistp224 ecp_nistp256 ecp_nistp384 ecp_nistp521""".split())]
 
     def common_crypto(self):
         """libcommonCrypto: the interface programs call, Apple's own, over this repository's libcorecrypto."""
@@ -816,7 +820,9 @@ class Libraries:
                 units.append(Unit(root / "gen/oldsyslog.c",
                                   [*self.LIBC, *self.NORMAL, *includes(root, ". include gen"),
                                    *(f"-D{name}=_syslog_{name}" for name in ("socket", "connect", "send"))]))
-            self.member(name, self.b.compile(name, units, flags))
+            # OpenSSL's files have parts that call others of its files, which are not here. Nothing calls them.
+            self.member(name, self.b.compile(name, units, flags), *(
+                ["-Wl,-dead_strip"] if name == "corecrypto" else []))
 
     # dyld
 

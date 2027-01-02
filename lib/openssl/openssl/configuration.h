@@ -13,6 +13,10 @@
 #ifndef OPENSSL_NO_ASM
 #define OPENSSL_NO_ASM
 #endif
+/* Curves over other fields than those of primes, which no one here asks for. */
+#ifndef OPENSSL_NO_EC2M
+#define OPENSSL_NO_EC2M
+#endif
 /* Random numbers come from ccrng, and not from CommonCrypto, which stands on this. */
 #define OPENSSL_NO_APPLE_CRYPTO_RANDOM
 #ifndef RC4_INT
