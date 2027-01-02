@@ -97,6 +97,7 @@ void ccdh_ctx_init(ccdh_const_gp_t gp, ccdh_pub_ctx_t ctx)
 		return;
 	ctx->gp = gp;
 	ctx->n = ccn_nof_size(gp->prime_nbytes);
+	ctx->has_priv = 0;
 }
 
 int ccdh_generate_key(ccdh_const_gp_t gp, struct ccrng_state *rng, ccdh_full_ctx_t key)
@@ -165,7 +166,7 @@ void ccdh_export_pub(ccdh_pub_ctx_t key, void *out)
 {
 	if (!key || !key->gp || !out)
 		return;
-	ccn_write_uint_padded(key->n, key->y, key->gp->prime_nbytes, (uint8_t *)out);
+	ccn_write_uint_padded(key->n, key->data, key->gp->prime_nbytes, (uint8_t *)out);
 }
 
 int ccdh_import_pub(ccdh_const_gp_t gp, size_t in_len, const void *in, ccdh_pub_ctx_t key)
@@ -175,11 +176,12 @@ int ccdh_import_pub(ccdh_const_gp_t gp, size_t in_len, const void *in, ccdh_pub_
 	cc_size n = ccn_nof_size(gp->prime_nbytes);
 	key->gp = gp;
 	key->n = n;
-	if (ccn_read_uint(n, key->y, in_len, (const uint8_t *)in) != 0)
+	key->has_priv = 0;
+	if (ccn_read_uint(n, key->data, in_len, (const uint8_t *)in) != 0)
 		return CCERR_PARAMETER;
 	// Reject invalid peer public key: must satisfy 2 <= y <= p - 2.
 	BIGNUM *p = BN_bin2bn(gp->prime, (int)gp->prime_nbytes, NULL);
-	BIGNUM *y = dh_bn_from_ccn(n, key->y);
+	BIGNUM *y = dh_bn_from_ccn(n, key->data);
 	BIGNUM *pm2 = dh_bn_new_ct();
 	int ok = 0;
 	if (p && y && pm2) {
@@ -209,7 +211,7 @@ int ccdh_compute_shared_secret(ccdh_full_ctx_t private_key, ccdh_pub_ctx_t publi
 	BN_CTX *ctx = BN_CTX_new();
 	BIGNUM *p = BN_bin2bn(gp->prime, (int)gp->prime_nbytes, NULL);
 	BIGNUM *x = dh_bn_from_ccn(n, private_key->data + n);
-	BIGNUM *y = dh_bn_from_ccn(n, public_key->y);
+	BIGNUM *y = dh_bn_from_ccn(n, public_key->data);
 	BIGNUM *z = dh_bn_new_ct();
 	BIGNUM *pm1 = dh_bn_new_ct();
 	int rc = CCERR_PARAMETER;

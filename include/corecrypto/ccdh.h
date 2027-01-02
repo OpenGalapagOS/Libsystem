@@ -6,16 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifndef CCERR_OK
-#define CCERR_OK 0
-#endif
-#ifndef CCERR_PARAMETER
-#define CCERR_PARAMETER -1
-#endif
-#ifndef CC_BITLEN_TO_BYTELEN
-#define CC_BITLEN_TO_BYTELEN(x) (((x) + 7) / 8)
-#endif
-
 struct ccdh_gp {
 	size_t prime_bitlen;
 	size_t prime_nbytes;
@@ -25,22 +15,15 @@ struct ccdh_gp {
 };
 typedef const struct ccdh_gp *ccdh_const_gp_t;
 
-struct ccdh_pub_ctx {
+/* One kind for a key and for its public half, so that one may be read as the other. */
+struct ccdh_ctx {
 	ccdh_const_gp_t gp;
 	cc_size n;
 	int has_priv;
-	cc_unit y[];
+	cc_unit data[]; /* the public number, and then the secret one where there is one */
 };
-typedef struct ccdh_pub_ctx *ccdh_pub_ctx_t;
-
-struct ccdh_full_ctx {
-	ccdh_const_gp_t gp;
-	cc_size n;
-	int has_priv;
-	/* Laid out as: y[n], x[n]. */
-	cc_unit data[];
-};
-typedef struct ccdh_full_ctx *ccdh_full_ctx_t;
+typedef struct ccdh_ctx *ccdh_pub_ctx_t;
+typedef struct ccdh_ctx *ccdh_full_ctx_t;
 
 static inline size_t ccdh_gp_prime_bitlen(ccdh_const_gp_t gp)
 {
@@ -54,19 +37,19 @@ static inline size_t ccdh_ccn_size(ccdh_const_gp_t gp)
 
 static inline size_t ccdh_pub_ctx_size(size_t key_size_bytes)
 {
-	return sizeof(struct ccdh_pub_ctx) + ccn_sizeof_n(ccn_nof_size(key_size_bytes));
+	return sizeof(struct ccdh_ctx) + ccn_sizeof_n(ccn_nof_size(key_size_bytes));
 }
 
 static inline size_t ccdh_full_ctx_size(size_t key_size_bytes)
 {
-	return sizeof(struct ccdh_full_ctx) + 2 * ccn_sizeof_n(ccn_nof_size(key_size_bytes));
+	return sizeof(struct ccdh_ctx) + 2 * ccn_sizeof_n(ccn_nof_size(key_size_bytes));
 }
 
 #define ccdh_ctx_gp(ctx) ((ctx)->gp)
 #define ccdh_ctx_public(ctx) ((ccdh_pub_ctx_t)(ctx))
 
 #define ccdh_pub_ctx_decl_gp(gp, name) \
-	uint8_t name##_buf[ccdh_pub_ctx_size(ccdh_ccn_size(gp))]; \
+	_Alignas(struct ccdh_ctx) uint8_t name##_buf[ccdh_pub_ctx_size(ccdh_ccn_size(gp))]; \
 	ccdh_pub_ctx_t name = (ccdh_pub_ctx_t)name##_buf
 
 #ifdef __cplusplus
