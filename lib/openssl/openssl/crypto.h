@@ -76,3 +76,7 @@ typedef struct crypto_ex_data_st {
 	void *sk;
 } CRYPTO_EX_DATA;
 #endif
+/* Named in ec_lib.c by what nothing here calls. */
+int CRYPTO_set_ex_data(CRYPTO_EX_DATA *data, int index, void *value);
+void *CRYPTO_get_ex_data(const CRYPTO_EX_DATA *data, int index);
+int OPENSSL_strcasecmp(const char *one, const char *other);
